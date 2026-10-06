@@ -19,17 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up CPython 3.11 ARM64
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-          architecture: arm64
-
-      - name: Verify native ARM64
+      - name: Verify native ARM64 CPython 3.13 toolchain
         shell: pwsh
         run: |
           python -c "import platform,sys; print(platform.machine()); print(sys.version)"
           if ((python -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Not native ARM64 Python" }
+          if ((python -c "import sys; print(sys.version_info[:2] == (3,13))") -ne "True") { throw "Runner Python is not 3.13" }
+
 
       - name: Install build and ABI audit tools
         shell: pwsh
@@ -78,13 +74,27 @@ jobs:
           $actual = (Get-FileHash $env:PYQT5_WHEEL -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $env:PYQT5_WHEEL_SHA256) { throw "PyQt5 wheel SHA mismatch" }
 
+      - name: Install Python 3.11.9 ARM64 test interpreter
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\python-3.11.9-arm64.exe"
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-arm64.exe" -OutFile $installer
+          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne "58f3a4e91b63d5a680ecc77c1db4565a1e3966e8656d4c8b89200d58c1f5c4f3") { throw "Python 3.11.9 installer SHA mismatch" }
+          $target = "$env:RUNNER_TEMP\Python311"
+          $p = Start-Process -FilePath $installer -ArgumentList "/quiet","InstallAllUsers=0","PrependPath=0","Include_launcher=0","InstallLauncherAllUsers=0","Include_pip=1","TargetDir=$target" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Python 3.11.9 installer failed: $($p.ExitCode)" }
+          & "$target\python.exe" -c "import platform,sys; print(platform.machine()); print(sys.version)"
+          if ((& "$target\python.exe" -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python 3.11.9 is not ARM64" }
+
       - name: Test exact wheel under Python 3.11
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -m pip install --force-reinstall --no-deps .\$env:PYQT5_WHEEL .\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
-          python abi3_smoke_test.py | Tee-Object result-3.11.txt
+          $py = "$env:RUNNER_TEMP\Python311\python.exe"
+          & $py -m pip install --force-reinstall --no-deps .\$env:PYQT5_WHEEL .\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
+          & $py abi3_smoke_test.py | Tee-Object result-3.11.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.11 PyQt5 test failed" }
 
       - name: Test exact same wheel under Python 3.12
