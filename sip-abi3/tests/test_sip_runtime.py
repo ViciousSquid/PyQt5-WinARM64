@@ -1,0 +1,574 @@
+"""Runtime behaviour tests for the PyQt5.sip module.
+
+These tests exercise the sip runtime through the real PyQt5 5.15.11 bindings
+(which are built with the limited API against sip ABI 12) and must pass
+unchanged with both the official PyQt5-sip 12.15.0 binary (the behavioural
+baseline) and the converted cp312-abi3 runtime.
+
+Run with ``python -m unittest -v test_sip_runtime`` with QT_QPA_PLATFORM set
+to ``offscreen``.  The harness in ``run_runtime_tests.py`` arranges for a
+specific sip extension module to be imported as ``PyQt5.sip``.
+"""
+
+import copy
+import gc
+import os
+import pickle
+import sys
+import unittest
+import weakref
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt5 import sip
+from PyQt5.QtCore import (QByteArray, QCoreApplication, QEvent, QLineF,
+        QObject, QPoint, QPointF, QRect, QSize, QSizeF, Qt, QTimer, QUrl,
+        QVariant, QDate, QDateTime, QTime, pyqtProperty, pyqtSignal,
+        pyqtSlot, Q_ARG, Q_ENUM, QMetaObject, QStringListModel, QModelIndex)
+from PyQt5.QtGui import QColor, QImage, QPolygon, QTransform, QMatrix4x4
+from PyQt5.QtWidgets import (QApplication, QGraphicsObject, QGraphicsItem,
+        QGraphicsRectItem, QPushButton, QStyleOptionButton, QWidget)
+
+
+app = QApplication.instance() or QApplication([])
+
+
+class TestModule(unittest.TestCase):
+
+    def test_expected_binary(self):
+        expected = os.environ.get("SIP_EXPECTED_FILE")
+        if expected is not None:
+            self.assertEqual(os.path.realpath(sip.__file__),
+                    os.path.realpath(expected))
+
+    def test_version(self):
+        self.assertEqual(sip.SIP_VERSION, 0x060806)
+        self.assertEqual(sip.SIP_VERSION_STR, "6.8.6")
+
+    def test_public_types(self):
+        self.assertTrue(issubclass(sip.wrappertype, type))
+        self.assertTrue(issubclass(sip.wrapper, sip.simplewrapper))
+        self.assertIs(type(sip.simplewrapper), sip.wrappertype)
+        self.assertIs(type(sip.wrapper), sip.wrappertype)
+        self.assertIs(type(QObject), sip.wrappertype)
+        self.assertTrue(issubclass(QObject, sip.wrapper))
+        for t in (sip.wrappertype, sip.simplewrapper, sip.wrapper,
+                sip.voidptr, sip.array):
+            self.assertEqual(t.__module__, "sip")
+        self.assertEqual(sip.wrapper.__name__, "wrapper")
+        self.assertEqual(sip.voidptr.__qualname__, "voidptr")
+
+    def test_base_types_not_instantiable(self):
+        with self.assertRaises(TypeError):
+            sip.simplewrapper()
+        with self.assertRaises(TypeError):
+            sip.wrapper()
+
+    def test_functions_present(self):
+        for name in ("assign", "cast", "delete", "dump",
+                "enableautoconversion", "enableoverflowchecking", "getapi",
+                "isdeleted", "ispycreated", "ispyowned", "setapi",
+                "setdeleted", "setdestroyonexit", "settracemask",
+                "transferback", "transferto", "wrapinstance",
+                "unwrapinstance", "_unpickle_enum", "_unpickle_type"):
+            self.assertTrue(callable(getattr(sip, name)), name)
+
+
+class TestGeneratedTypes(unittest.TestCase):
+
+    def test_names(self):
+        self.assertEqual(QObject.__name__, "QObject")
+        self.assertEqual(QObject.__qualname__, "QObject")
+        self.assertEqual(QObject.__module__, "PyQt5.QtCore")
+        self.assertEqual(QEvent.Type.__qualname__, "QEvent.Type")
+        self.assertEqual(QEvent.Type.__module__, "PyQt5.QtCore")
+        self.assertEqual(QStyleOptionButton.ButtonFeature.__qualname__,
+                "QStyleOptionButton.ButtonFeature")
+
+    def test_repr_and_error_names(self):
+        o = QObject()
+        self.assertTrue(repr(o).startswith("<PyQt5.QtCore.QObject object at "))
+        with self.assertRaises(TypeError) as cm:
+            QPoint(1, 2) + "x"
+        self.assertIn("'QPoint'", str(cm.exception))
+
+    def test_docstrings(self):
+        self.assertIn("QObject(parent: Optional[QObject] = None)",
+                QObject.__doc__)
+        self.assertTrue(QPoint.x.__doc__.startswith("x(self) -> int"))
+
+    def test_weakref(self):
+        o = QObject()
+        r = weakref.ref(o)
+        self.assertIs(r(), o)
+        del o
+        gc.collect()
+        self.assertIsNone(r())
+        p = QPoint(1, 2)
+        r = weakref.ref(p)
+        del p
+        self.assertIsNone(r())
+
+    def test_instance_dict(self):
+        o = QObject()
+        o.extra = 42
+        self.assertEqual(o.__dict__, {"extra": 42})
+        o.__dict__ = {"a": 1}
+        self.assertEqual(o.a, 1)
+        with self.assertRaises(TypeError):
+            o.__dict__ = 1
+
+    def test_lazy_attributes(self):
+        self.assertIn("setObjectName", dir(QObject))
+        self.assertTrue(callable(QObject.setObjectName))
+        self.assertIn("setObjectName", QObject.__dict__)
+        self.assertEqual(Qt.AlignLeft, 1)
+
+    def test_abstract_and_namespace(self):
+        with self.assertRaises(TypeError):
+            Qt()
+        with self.assertRaises(TypeError):
+            QGraphicsItem()
+
+    def test_multiple_inheritance_layout(self):
+        self.assertIn(QGraphicsItem, QGraphicsObject.__mro__)
+        self.assertIn(QObject, QGraphicsObject.__mro__)
+
+        class Item(QGraphicsObject):
+            def boundingRect(self):
+                from PyQt5.QtCore import QRectF
+                return QRectF(0, 0, 1, 1)
+
+            def paint(self, painter, option, widget=None):
+                pass
+
+        i = Item()
+        self.assertTrue(isinstance(i, QGraphicsItem))
+        self.assertEqual(i.boundingRect().width(), 1.0)
+        r = weakref.ref(i)
+        del i
+        gc.collect()
+        self.assertIsNone(r())
+
+
+class TestSlots(unittest.TestCase):
+
+    def test_number_slots(self):
+        self.assertEqual(QPoint(1, 2) + QPoint(3, 4), QPoint(4, 6))
+        self.assertEqual(QPoint(5, 5) - QPoint(1, 2), QPoint(4, 3))
+        self.assertEqual(QPoint(1, 2) * 3, QPoint(3, 6))
+        self.assertEqual(3 * QPoint(1, 2), QPoint(3, 6))
+        self.assertEqual(-QPoint(1, 2), QPoint(-1, -2))
+        self.assertEqual(+QPoint(1, 2), QPoint(1, 2))
+        self.assertEqual(QPointF(3.0, 3.0) / 2, QPointF(1.5, 1.5))
+        p = QPoint(1, 1)
+        p += QPoint(1, 1)
+        self.assertEqual(p, QPoint(2, 2))
+        p *= 2
+        self.assertEqual(p, QPoint(4, 4))
+        self.assertEqual(QTransform().translate(1, 2) * QTransform(),
+                QTransform().translate(1, 2))
+        self.assertEqual(QMatrix4x4() @ QMatrix4x4() if hasattr(
+                QMatrix4x4, "__matmul__") else QMatrix4x4() * QMatrix4x4(),
+                QMatrix4x4())
+
+    def test_reflected_binary_returns_notimplemented(self):
+        with self.assertRaises(TypeError):
+            "x" - QPoint(1, 1)
+
+    def test_bool_and_hash(self):
+        self.assertFalse(bool(QPoint()))
+        self.assertTrue(bool(QPoint(1, 0)))
+        # QPoint defines __eq__ but not __hash__ so it is unhashable.
+        self.assertIsNone(QPoint.__hash__)
+        with self.assertRaises(TypeError):
+            hash(QPoint(1, 2))
+        self.assertEqual(hash(QByteArray(b"a")), hash(QByteArray(b"a")))
+        self.assertFalse(QPoint(0, 0))
+
+    def test_richcompare(self):
+        self.assertTrue(QPoint(1, 2) == QPoint(1, 2))
+        self.assertTrue(QPoint(1, 2) != QPoint(2, 2))
+        self.assertTrue(QDate(2020, 1, 1) < QDate(2021, 1, 1))
+        self.assertTrue(QDate(2020, 1, 1) <= QDate(2020, 1, 1))
+        self.assertFalse(QPoint(1, 2) == "x")
+
+    def test_sequence_and_mapping(self):
+        b = QByteArray(b"abc")
+        self.assertEqual(len(b), 3)
+        self.assertEqual(b[1], b"b")
+        self.assertIn(b"b", b)
+        self.assertEqual(b + QByteArray(b"d"), QByteArray(b"abcd"))
+        self.assertEqual(b * 2, QByteArray(b"abcabc"))
+        poly = QPolygon([QPoint(1, 1), QPoint(2, 2)])
+        self.assertEqual(len(poly), 2)
+        self.assertEqual(poly[1], QPoint(2, 2))
+        poly[0] = QPoint(9, 9)
+        self.assertEqual(poly[0], QPoint(9, 9))
+        del poly[0]
+        self.assertEqual(len(poly), 1)
+        self.assertEqual(list(poly), [QPoint(2, 2)])
+        self.assertTrue(QRect(0, 0, 10, 10).contains(QPoint(1, 1)))
+        self.assertIn(QPoint(1, 1), QRect(0, 0, 10, 10))
+
+    def test_repr_str_int_float_index(self):
+        self.assertEqual(repr(QPoint(1, 2)), "PyQt5.QtCore.QPoint(1, 2)")
+        self.assertEqual(str(QByteArray(b"x")), "b'x'")
+        self.assertEqual(int(Qt.AlignLeft), 1)
+        self.assertEqual(float(QVariant(1.5).value()), 1.5)
+        self.assertEqual([0, 1, 2][Qt.AlignLeft], 1)
+
+    def test_iteration(self):
+        m = QStringListModel(["a", "b"])
+        self.assertEqual(m.stringList(), ["a", "b"])
+
+    def test_call_slot(self):
+        timer_fired = []
+        QTimer.singleShot(0, lambda: timer_fired.append(1))
+        QCoreApplication.processEvents()
+        self.assertEqual(timer_fired, [1])
+
+    def test_pickle_and_copy(self):
+        for v in (QPoint(1, 2), QSize(3, 4), QSizeF(1.5, 2.5),
+                QRect(1, 2, 3, 4), QLineF(1, 2, 3, 4), QColor(1, 2, 3),
+                QByteArray(b"x"), QDate(2020, 2, 3)):
+            self.assertEqual(pickle.loads(pickle.dumps(v)), v)
+            self.assertEqual(copy.copy(v), v)
+            self.assertEqual(copy.deepcopy(v), v)
+
+
+class TestEnums(unittest.TestCase):
+
+    def test_unscoped_enum(self):
+        self.assertIs(type(QEvent.Type), type(Qt.AlignmentFlag))
+        self.assertEqual(type(QEvent.Type).__name__, "enumtype")
+        self.assertTrue(issubclass(QEvent.Type, int))
+        self.assertIsInstance(QEvent.Timer, QEvent.Type)
+        self.assertEqual(QEvent.Timer, 1)
+        self.assertEqual(QEvent.Type(1), QEvent.Timer)
+        self.assertEqual(pickle.loads(pickle.dumps(QEvent.Timer)),
+                QEvent.Timer)
+        # Upstream unpickles by the unqualified enum name and so resolves to
+        # the first enum called "Type" in the module.
+        self.assertEqual(
+                type(pickle.loads(pickle.dumps(QEvent.Timer))).__qualname__,
+                "QCborStreamReader.Type")
+
+    def test_enum_operators(self):
+        flags = Qt.AlignLeft | Qt.AlignTop
+        self.assertEqual(int(flags), 0x21)
+        self.assertTrue(flags & Qt.AlignLeft)
+        self.assertEqual(int(~Qt.AlignmentFlag(0)) & 0xff, 0xff)
+
+    def test_enum_arguments(self):
+        b = QPushButton()
+        b.setAttribute(Qt.WA_DeleteOnClose, False)
+        self.assertFalse(b.testAttribute(Qt.WA_DeleteOnClose))
+        with self.assertRaises(TypeError):
+            b.setAttribute("x")
+
+
+class TestUserTypes(unittest.TestCase):
+
+    def test_signals_slots_properties(self):
+
+        class Emitter(QObject):
+            changed = pyqtSignal(int)
+            named = pyqtSignal([str], [int])
+
+            def __init__(self, **kwds):
+                super().__init__(**kwds)
+                self._v = 0
+
+            def getv(self):
+                return self._v
+
+            def setv(self, v):
+                self._v = v
+                self.changed.emit(v)
+
+            v = pyqtProperty(int, getv, setv)
+
+            @pyqtSlot(int)
+            def on_value(self, v):
+                self.got = v
+
+        e = Emitter(objectName="emitter")
+        self.assertEqual(e.objectName(), "emitter")
+        received = []
+        e.changed.connect(received.append)
+        e.changed.connect(e.on_value)
+        e.v = 5
+        self.assertEqual(received, [5])
+        self.assertEqual(e.got, 5)
+        mo = e.metaObject()
+        self.assertEqual(mo.className(), "Emitter")
+        self.assertGreaterEqual(mo.indexOfSignal("changed(int)"), 0)
+        self.assertGreaterEqual(mo.indexOfSlot("on_value(int)"), 0)
+        self.assertGreaterEqual(mo.indexOfProperty("v"), 0)
+        self.assertEqual(e.property("v"), 5)
+        QMetaObject.invokeMethod(e, "on_value", Qt.DirectConnection,
+                Q_ARG(int, 7))
+        self.assertEqual(e.got, 7)
+
+    def test_q_enum_trawls_type_dict(self):
+
+        class Holder(QObject):
+            class Colour:
+                Red = 1
+                Green = 2
+
+            Q_ENUM(Colour)
+
+        mo = Holder.staticMetaObject
+        idx = mo.indexOfEnumerator("Colour")
+        self.assertGreaterEqual(idx, 0)
+        en = mo.enumerator(idx)
+        # Python v3.13+ adds __firstlineno__ to the class dict, so only
+        # consider the non-dunder names.
+        keys = [en.key(i) for i in range(en.keyCount())]
+        self.assertEqual(sorted(k for k in keys if not k.startswith("__")),
+                ["Green", "Red"])
+
+    def test_virtual_reimplementation(self):
+        events = []
+
+        class Obj(QObject):
+            def event(self, ev):
+                events.append(ev.type())
+                return super().event(ev)
+
+        o = Obj()
+        QCoreApplication.sendEvent(o, QEvent(QEvent.User))
+        self.assertEqual(events, [QEvent.User])
+
+    def test_virtual_exception_is_reported(self):
+        class Bad(QObject):
+            def event(self, ev):
+                raise ValueError("boom")
+
+        o = Bad()
+        hook_calls = []
+        old_hook = sys.excepthook
+        sys.excepthook = lambda *a: hook_calls.append(a[0])
+        try:
+            QCoreApplication.sendEvent(o, QEvent(QEvent.User))
+        finally:
+            sys.excepthook = old_hook
+        self.assertEqual(hook_calls, [ValueError])
+
+    def test_widget_subclass_and_signal(self):
+        clicks = []
+
+        class Button(QPushButton):
+            def __init__(self):
+                super().__init__("text")
+                self.clicked.connect(lambda checked: clicks.append(checked))
+
+        b = Button()
+        b.click()
+        self.assertEqual(clicks, [False])
+        self.assertEqual(b.text(), "text")
+
+    def test_cooperative_mixin(self):
+
+        class Mixin:
+            def __init__(self, extra=None, **kwds):
+                super().__init__(**kwds)
+                self.extra = extra
+
+        class Combined(QObject, Mixin):
+            pass
+
+        c = Combined(extra=3, objectName="c")
+        self.assertEqual(c.extra, 3)
+        self.assertEqual(c.objectName(), "c")
+
+    def test_unknown_keyword(self):
+        with self.assertRaises(TypeError) as cm:
+            QObject(nosuchkeyword=1)
+        self.assertIn("nosuchkeyword", str(cm.exception))
+
+    def test_user_type_metaclass(self):
+
+        class Meta(sip.wrappertype):
+            pass
+
+        class WithMeta(QObject, metaclass=Meta):
+            pass
+
+        w = WithMeta()
+        self.assertIsInstance(w, QObject)
+        self.assertIs(type(WithMeta), Meta)
+
+
+class TestOwnership(unittest.TestCase):
+
+    def test_parent_child(self):
+        parent = QObject()
+        child = QObject(parent)
+        self.assertFalse(sip.ispyowned(child))
+        self.assertTrue(sip.ispyowned(parent))
+        self.assertTrue(sip.ispycreated(child))
+        r = weakref.ref(child)
+        del child
+        gc.collect()
+        self.assertIsNotNone(r())
+        del parent
+        gc.collect()
+        self.assertIsNone(r())
+
+    def test_delete_isdeleted(self):
+        o = QObject()
+        sip.delete(o)
+        self.assertTrue(sip.isdeleted(o))
+        with self.assertRaises(RuntimeError):
+            o.objectName()
+
+    def test_transfer(self):
+        o = QObject()
+        sip.transferto(o, None)
+        self.assertFalse(sip.ispyowned(o))
+        sip.transferback(o)
+        self.assertTrue(sip.ispyowned(o))
+
+    def test_wrap_unwrap_cast(self):
+        w = QWidget()
+        addr = sip.unwrapinstance(w)
+        self.assertIsInstance(addr, int)
+        self.assertIs(sip.wrapinstance(addr, QWidget), w)
+        self.assertIs(sip.wrapinstance(addr, QObject), w)
+        o = sip.cast(w, QObject)
+        self.assertEqual(sip.unwrapinstance(o), addr)
+
+    def test_dump(self):
+        import io
+        import contextlib
+        f = io.StringIO()
+        with contextlib.redirect_stdout(f):
+            sip.dump(QObject())
+        # sip.dump writes to C stdout, so only check it did not fail.
+
+    def test_gc_cycle(self):
+        class Holder(QObject):
+            pass
+
+        h = Holder()
+        h.self_ref = h
+        r = weakref.ref(h)
+        del h
+        gc.collect()
+        self.assertIsNone(r())
+
+    def test_assign(self):
+        a = QPoint(1, 2)
+        b = QPoint()
+        sip.assign(b, a)
+        self.assertEqual(b, QPoint(1, 2))
+
+
+class TestVoidPtrAndArray(unittest.TestCase):
+
+    def test_voidptr(self):
+        v = sip.voidptr(0x1234)
+        self.assertEqual(int(v), 0x1234)
+        self.assertTrue(bool(v))
+        self.assertFalse(bool(sip.voidptr(0)))
+        self.assertEqual(v.__int__(), 0x1234)
+        self.assertEqual(type(v.ascapsule()).__name__, "PyCapsule")
+        self.assertEqual(int(sip.voidptr(v.ascapsule())), 0x1234)
+        with self.assertRaises(TypeError):
+            v + 1
+
+    def test_voidptr_buffer(self):
+        img = QImage(4, 4, QImage.Format_ARGB32)
+        img.fill(0x11223344)
+        bits = img.bits()
+        self.assertIsInstance(bits, sip.voidptr)
+        bits.setsize(img.sizeInBytes())
+        self.assertEqual(len(bits), 64)
+        data = bytes(memoryview(bits))
+        self.assertEqual(len(data), 64)
+        self.assertIsInstance(bits[0:4], sip.voidptr)
+        self.assertEqual(bits[0:4].asstring(), data[0:4])
+        self.assertEqual(bits[0], data[0:1])
+        bits[0:4] = b"\x00\x00\x00\x00"
+        self.assertEqual(img.pixel(0, 0), 0)
+        self.assertEqual(bits.asstring(4), b"\x00\x00\x00\x00")
+        b = bytearray(b"hello")
+        v = sip.voidptr(b)
+        self.assertEqual(v.getsize(), 5)
+        self.assertTrue(v.getwriteable())
+
+    def test_array(self):
+        img = QImage(2, 2, QImage.Format_Indexed8)
+        self.assertEqual(sip.array.__name__, "array")
+
+
+class TestDescriptors(unittest.TestCase):
+
+    def test_variable_descriptor(self):
+        opt = QStyleOptionButton()
+        opt.rect = QRect(1, 2, 3, 4)
+        self.assertEqual(opt.rect, QRect(1, 2, 3, 4))
+        opt.text = "x"
+        self.assertEqual(opt.text, "x")
+        self.assertIsInstance(QStyleOptionButton.Type, int)
+
+    def test_method_descriptor(self):
+        m = QObject.objectName
+        self.assertTrue(callable(m))
+        o = QObject()
+        o.setObjectName("n")
+        self.assertEqual(m(o), "n")
+        self.assertEqual(o.objectName.__self__, o)
+
+
+class TestConversions(unittest.TestCase):
+
+    def test_datetime(self):
+        import datetime
+        d = QDate(datetime.date(2020, 1, 2))
+        self.assertEqual(d.toPyDate(), datetime.date(2020, 1, 2))
+        t = QTime(datetime.time(1, 2, 3))
+        self.assertEqual(t.toPyTime(), datetime.time(1, 2, 3))
+        dt = QDateTime(datetime.datetime(2020, 1, 2, 3, 4, 5))
+        self.assertEqual(dt.toPyDateTime(),
+                datetime.datetime(2020, 1, 2, 3, 4, 5))
+
+    def test_strings_and_lists(self):
+        o = QObject()
+        o.setObjectName("é中\U0001f600")
+        self.assertEqual(o.objectName(), "é中\U0001f600")
+        m = QStringListModel(["x", "y"])
+        self.assertEqual(m.rowCount(QModelIndex()), 2)
+        self.assertEqual(QByteArray(b"a\x00b").data(), b"a\x00b")
+
+    def test_variant(self):
+        for v in (1, 1.5, "s", [1, "a"], {"k": 1}, None, True):
+            self.assertEqual(QVariant(v).value(), v)
+
+    def test_overflow_checking(self):
+        old = sip.enableoverflowchecking(True)
+        try:
+            with self.assertRaises(OverflowError):
+                QPoint(2 ** 40, 0)
+        finally:
+            sip.enableoverflowchecking(old)
+
+    def test_bad_argument_message(self):
+        with self.assertRaises(TypeError) as cm:
+            QObject().setObjectName(1)
+        self.assertIn("setObjectName", str(cm.exception))
+        self.assertIn("'int'", str(cm.exception))
+
+
+class TestApi(unittest.TestCase):
+
+    def test_getapi(self):
+        with self.assertRaises(ValueError):
+            sip.getapi("NoSuchApi")
+
+
+if __name__ == "__main__":
+    unittest.main()
