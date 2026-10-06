@@ -169,7 +169,7 @@ PyObject *sip_api_invoke_slot_ex(const sipSlot *slot, PyObject *sigargs,
          * longer exists.
          */
         if (!no_receiver_check &&
-            PyObject_TypeCheck(self, (PyTypeObject *)&sipSimpleWrapper_Type) &&
+            PyObject_TypeCheck(self, sipSimpleWrapper_Type) &&
             sip_api_get_address((sipSimpleWrapper *)self) == NULL)
         {
             Py_XDECREF(sref);
@@ -605,7 +605,7 @@ int sip_api_save_slot(sipSlot *sp, PyObject *rxObj, const char *slot)
 
             if (PyCFunction_Check(rxObj) &&
                 (self = PyCFunction_GET_SELF(rxObj)) != NULL &&
-                PyObject_TypeCheck(self, (PyTypeObject *)&sipSimpleWrapper_Type))
+                PyObject_TypeCheck(self, sipSimpleWrapper_Type))
             {
                 /*
                  * It is a wrapped C++ class method.  We can't keep a copy

@@ -33,6 +33,182 @@ extern "C" {
 
 
 /*
+ * The internal layouts of the wrapper instance types.  These are not visible
+ * to the (limited API) generated code which only ever sees opaque pointers.
+ */
+
+/*
+ * The type of a simple C/C++ wrapper object.
+ */
+struct _sipSimpleWrapper {
+    PyObject_HEAD
+
+    /*
+     * The data, initially a pointer to the C/C++ object, as interpreted by the
+     * access function.
+     */
+    void *data;
+
+    /* The optional access function. */
+    sipAccessFunc access_func;
+
+    /* Object flags. */
+    unsigned sw_flags;
+
+    /* The optional dictionary of extra references keyed by argument number. */
+    PyObject *extra_refs;
+
+    /* For the user to use. */
+    PyObject *user;
+
+    /* The instance dictionary. */
+    PyObject *dict;
+
+    /* The main instance if this is a mixin. */
+    PyObject *mixin_main;
+
+    /* Next object at this address. */
+    struct _sipSimpleWrapper *next;
+
+    /*
+     * The list of weak references.  This is here, rather than being added by
+     * type.__new__() to each generated type, so that all wrapped types share
+     * the same instance layout (see ABI3_MIGRATION.md, D3).
+     */
+    PyObject *weakreflist;
+};
+
+
+/*
+ * The type of a C/C++ wrapper object that supports parent/child relationships.
+ */
+struct _sipWrapper {
+    /* The super-type. */
+    sipSimpleWrapper super;
+
+    /* First child object. */
+    struct _sipWrapper *first_child;
+
+    /* Next sibling. */
+    struct _sipWrapper *sibling_next;
+
+    /* Previous sibling. */
+    struct _sipWrapper *sibling_prev;
+
+    /* Owning object. */
+    struct _sipWrapper *parent;
+};
+
+
+
+/* These are held in sw_flags (in addition to those defined in sip.h). */
+#define SIP_PY_OWNED        0x0020  /* If owned by Python. */
+#define SIP_SHARE_MAP       0x0040  /* If the map slot might be occupied. */
+#define SIP_CPP_HAS_REF     0x0080  /* If C/C++ has a reference. */
+#define SIP_POSSIBLE_PROXY  0x0100  /* If there might be a proxy slot. */
+#define SIP_ALIAS           0x0200  /* If it is an alias. */
+#define SIP_CREATED         0x0400  /* If the C/C++ object has been created. */
+
+#define sipIsDerived(sw)    ((sw)->sw_flags & SIP_DERIVED_CLASS)
+#define sipIsIndirect(sw)   ((sw)->sw_flags & SIP_INDIRECT)
+#define sipIsAccessFunc(sw) ((sw)->sw_flags & SIP_ACCFUNC)
+#define sipNotInMap(sw)     ((sw)->sw_flags & SIP_NOT_IN_MAP)
+#define sipSetNotInMap(sw)  ((sw)->sw_flags |= SIP_NOT_IN_MAP)
+#define sipIsPyOwned(sw)    ((sw)->sw_flags & SIP_PY_OWNED)
+#define sipSetPyOwned(sw)   ((sw)->sw_flags |= SIP_PY_OWNED)
+#define sipResetPyOwned(sw) ((sw)->sw_flags &= ~SIP_PY_OWNED)
+#define sipCppHasRef(sw)    ((sw)->sw_flags & SIP_CPP_HAS_REF)
+#define sipSetCppHasRef(sw) ((sw)->sw_flags |= SIP_CPP_HAS_REF)
+#define sipResetCppHasRef(sw)   ((sw)->sw_flags &= ~SIP_CPP_HAS_REF)
+#define sipPossibleProxy(sw)    ((sw)->sw_flags & SIP_POSSIBLE_PROXY)
+#define sipSetPossibleProxy(sw) ((sw)->sw_flags |= SIP_POSSIBLE_PROXY)
+#define sipIsAlias(sw)      ((sw)->sw_flags & SIP_ALIAS)
+#define sipWasCreated(sw)   ((sw)->sw_flags & SIP_CREATED)
+
+
+/*
+ * The data that sip.wrappertype adds to each type object it creates.  It is
+ * stored as PEP 697 type data and is accessed with PyObject_GetTypeData().
+ * A sipWrapperType * is the type object itself.
+ */
+typedef struct _sipWrapperTypeData {
+    /* Set if the type is a user implemented Python sub-class. */
+    unsigned wt_user_type : 1;
+
+    /* Set if the type's dictionary contains all lazy attributes. */
+    unsigned wt_dict_complete : 1;
+
+    /* Unused and available for future use. */
+    unsigned wt_unused : 30;
+
+    /* The generated type structure. */
+    sipTypeDef *wt_td;
+
+    /* The list of init extenders. */
+    struct _sipInitExtenderDef *wt_iextend;
+
+    /* The handler called whenever a new user type has been created. */
+    sipNewUserTypeFunc wt_new_user_type_handler;
+
+    /*
+     * For the user to use.  Note that any data structure will leak if the
+     * type is garbage collected.
+     */
+    void *wt_user_data;
+} sipWrapperTypeData;
+
+
+/*
+ * The data that sip.enumtype adds to each type object it creates (as PEP 697
+ * type data).
+ */
+typedef struct _sipEnumTypeData {
+    /* The generated type structure. */
+    sipTypeDef *type;
+} sipEnumTypeData;
+
+
+/*
+ * The heap types implemented by the module.  These are created when the
+ * module is initialised.
+ */
+extern PyTypeObject *sipWrapperType_Type;       /* sip.wrappertype */
+extern PyTypeObject *sipSimpleWrapper_Type;     /* sip.simplewrapper */
+extern PyTypeObject *sipWrapper_Type;           /* sip.wrapper */
+extern PyTypeObject *sipEnumType_Type;          /* sip.enumtype */
+
+
+/*
+ * Return the type data of a type created by sip.wrappertype.
+ */
+static inline sipWrapperTypeData *sipGetWrapperTypeData(
+        const sipWrapperType *wt)
+{
+    return (sipWrapperTypeData *)PyObject_GetTypeData((PyObject *)wt,
+            sipWrapperType_Type);
+}
+
+
+/*
+ * Return the generated type structure of a type created by sip.wrappertype.
+ */
+static inline sipTypeDef *sipWrapperTypeTD(const sipWrapperType *wt)
+{
+    return sipGetWrapperTypeData(wt)->wt_td;
+}
+
+
+/*
+ * Return the type data of a type created by sip.enumtype.
+ */
+static inline sipEnumTypeData *sipGetEnumTypeData(PyTypeObject *et)
+{
+    return (sipEnumTypeData *)PyObject_GetTypeData((PyObject *)et,
+            sipEnumType_Type);
+}
+
+
+/*
  * This defines a single entry in an object map's hash table.
  */
 typedef struct
@@ -114,8 +290,6 @@ size_t sip_api_long_as_size_t(PyObject *o);
 
 
 extern sipQtAPI *sipQtSupport;  /* The Qt support API. */
-extern PyTypeObject sipWrapperType_Type;        /* The wrapper type type. */
-extern sipWrapperType sipSimpleWrapper_Type;    /* The simple wrapper type. */
 extern sipTypeDef *sipQObjectType;  /* The QObject type. */
 
 void *sipGetRx(sipSimpleWrapper *txSelf, const char *sigargs, PyObject *rxObj,

@@ -32,6 +32,11 @@ from PyQt5.QtWidgets import (QApplication, QGraphicsObject, QGraphicsItem,
 
 app = QApplication.instance() or QApplication([])
 
+# Collect as often as possible to expose reference counting and traversal
+# errors in the runtime.
+if os.environ.get("SIP_TEST_GC_STRESS"):
+    gc.set_threshold(1, 1, 1)
+
 
 class TestModule(unittest.TestCase):
 
@@ -108,6 +113,16 @@ class TestGeneratedTypes(unittest.TestCase):
         r = weakref.ref(p)
         del p
         self.assertIsNone(r())
+
+    def test_weakref_attribute_and_callback(self):
+        o = QObject()
+        self.assertIsNone(o.__weakref__)
+        called = []
+        r = weakref.ref(o, lambda ref: called.append(ref))
+        self.assertIs(o.__weakref__, r)
+        del o
+        gc.collect()
+        self.assertEqual(called, [r])
 
     def test_instance_dict(self):
         o = QObject()

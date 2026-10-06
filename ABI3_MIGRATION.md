@@ -215,9 +215,16 @@ exist.
 by running the proxy type's `tp_traverse` (fetched with `PyType_GetSlot()`)
 with a visitor that records the single referent – the same mechanism
 `gc.get_referents()` uses – and verify it is an exact `dict`; anything
-else is a hard `SystemError`, not a fallback.  Internally, writes of lazy
-attributes go through `type.__setattr__` (fetched with `PyType_GetSlot()`),
-which also keeps the type caches coherent.
+else is a hard `SystemError`, not a fallback.  `type.__dict__` is fetched
+with `type.__getattribute__` (`PyType_GetSlot(&PyType_Type,
+Py_tp_getattro)`) so the metatype's lazy-attribute hook is not re-entered.
+Verified against CPython 3.12/3.13/3.14 sources: `type_dict()` returns
+`PyDictProxy_New(lookup_tp_dict(type))` and `mappingproxy_traverse()`
+visits only `pp->mapping`.
+The lazy-attribute loader keeps writing into that real dict followed by
+`PyType_Modified()`, exactly as upstream, because the public
+`sipRegisterAttributeGetter()` callbacks (PyQt5 uses one to inject signals)
+are handed the same dict and write into it with `PyDict_SetItem()`.
 
 ## 5. Log
 
@@ -255,3 +262,56 @@ Exact sdist contents in `sip-abi3/`.
 `basicsize`).  Until the census reaches zero this configuration does not
 compile; intermediate steps are compiled and tested with
 `build_dev.py full` (same sources, full API) while the census is tracked.
+
+### Step 4 – type-data / type-spec foundation
+
+Files: `sip.h`, `sipint.h`, `siplib.c`, `objmap.c`, `qtlib.c`,
+`sip_array.c`, tests.
+
+* `sip.h` (the runtime's private copy; generated code uses the copy
+  produced by sip-build): removed the `PyHeapTypeObject`-embedding
+  definitions of `struct _sipWrapperType` and `struct _sipEnumTypeObject`,
+  the `sipEnumTypeObject` typedef and the deprecated
+  `sipIsExactWrappedType()` macro that dereferenced `wt_td`.  The
+  `sipGetBufferFunc`/`sipReleaseBufferFunc` typedefs are now unconditional
+  (`Py_buffer` is limited API since 3.11) so the runtime can still call
+  full-API buffer callbacks of non-`SIP_TYPE_LIMITED_API` types.
+* `sipint.h`: now owns `struct _sipSimpleWrapper` (unchanged fields plus a
+  trailing `PyObject *weakreflist`), `struct _sipWrapper`, the private
+  `sw_flags` bits/macros, `sipWrapperTypeData` and `sipEnumTypeData`, the
+  heap type pointers `sipWrapperType_Type`, `sipSimpleWrapper_Type`,
+  `sipWrapper_Type`, `sipEnumType_Type`, and the accessors
+  `sipGetWrapperTypeData()`, `sipWrapperTypeTD()`, `sipGetEnumTypeData()`
+  (all `PyObject_GetTypeData()`).
+* `siplib.c`:
+  * `sip.wrappertype` and `sip.enumtype`: `PyType_Spec` with
+    `basicsize = -sizeof(type data)`, created with
+    `PyType_FromSpecWithBases(spec, &PyType_Type)`.
+  * `sip.simplewrapper` (metaclass `sip.wrappertype`, GC, members
+    `__dictoffset__`/`__weaklistoffset__`, getset `__dict__`/`__weakref__`)
+    and `sip.wrapper` created with `PyType_FromMetaclass()`.
+  * `sip_api` is no longer `const`; `api_simplewrapper_type`,
+    `api_wrapper_type`, `api_wrappertype_type` are filled in by
+    `sip_init_library()`.
+  * Deallocation: `begin_dealloc()` (untrack + `PyObject_ClearWeakRefs()`
+    before the C++ instance is destroyed, matching the order
+    `subtype_dealloc()` used) and `free_instance()` (`tp_free` from
+    `PyType_GetSlot()`, then `Py_DECREF(type)`).  `sipSimpleWrapper_traverse`
+    visits `Py_TYPE(self)`.  These are the heap-type obligations that
+    `subtype_dealloc()`/`subtype_traverse()` stop performing once the base
+    is itself a heap type (`type_needs_decref` is false).
+  * `sipWrapperType_init` uses `type.__init__` and `tp_base` via
+    `PyType_GetSlot()`.
+  * New helpers: `sip_type_dict()` (D5), `type_setattro()`/`type_setattr()`
+    (`type.__setattr__` via `PyType_GetSlot()`), `set_qualname()` which now
+    replaces the direct `ht_qualname` writes for scoped classes and enums.
+  * All `wt_*` / enum `type` field accesses go through the accessors.
+* Transitional remnants (removed in step 5): `sipWrapperType_alloc()` and
+  `sipEnumType_alloc()` still exist and still write `tp_doc`, `tp_init` and
+  the slot tables into the new `PyHeapTypeObject` (full API only), and
+  `fix_slots()` still runs.
+* Census: **354 → 136** (objmap.c now 0).
+* Tests (`build_dev.py full`, harness): CPython 3.12.3 52/52 OK, with
+  `--gc-stress` OK; CPython 3.13.16 52/52 OK, with `--gc-stress` OK.
+  Official PyQt5-sip 12.15.0 baseline still 52/52 OK (new test
+  `test_weakref_attribute_and_callback`).

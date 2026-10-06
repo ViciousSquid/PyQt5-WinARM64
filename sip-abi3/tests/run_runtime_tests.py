@@ -26,10 +26,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--python', default=sys.executable)
     parser.add_argument('--sip', help="the sip extension module to test")
+    parser.add_argument('--gc-stress', action='store_true',
+            help="run the garbage collector as often as possible")
     parser.add_argument('unittest_args', nargs='*')
     args = parser.parse_args()
 
     env = dict(os.environ)
+
+    if args.gc_stress:
+        env['SIP_TEST_GC_STRESS'] = '1'
     env['QT_QPA_PLATFORM'] = 'offscreen'
     env.setdefault('XDG_RUNTIME_DIR', tempfile.gettempdir())
 

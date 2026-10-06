@@ -196,9 +196,6 @@ typedef struct _sipCFunctionDef sipCFunctionDef;
 struct _sipDateDef;
 typedef struct _sipDateDef sipDateDef;
 
-struct _sipEnumTypeObject;
-typedef struct _sipEnumTypeObject sipEnumTypeObject;
-
 struct _sipMethodDef;
 typedef struct _sipMethodDef sipMethodDef;
 
@@ -257,10 +254,8 @@ typedef int (*sipTraverseFunc)(void *, visitproc, void *);
 typedef int (*sipClearFunc)(void *);
 typedef int (*sipGetBufferFuncLimited)(PyObject *, void *, sipBufferDef *);
 typedef void (*sipReleaseBufferFuncLimited)(PyObject *, void *);
-#if !defined(Py_LIMITED_API)
 typedef int (*sipGetBufferFunc)(PyObject *, void *, Py_buffer *, int);
 typedef void (*sipReleaseBufferFunc)(PyObject *, void *, Py_buffer *);
-#endif
 typedef void (*sipDeallocFunc)(sipSimpleWrapper *);
 typedef void *(*sipCastFunc)(void *, const sipTypeDef *);
 typedef const sipTypeDef *(*sipSubClassConvertFunc)(void **);
@@ -283,114 +278,6 @@ typedef int (*sipNewUserTypeFunc)(sipWrapperType *);
 typedef void (*sipWrapperVisitorFunc)(sipSimpleWrapper *, void *);
 
 
-#if !defined(Py_LIMITED_API)
-/*
- * The meta-type of a wrapper type.
- */
-struct _sipWrapperType {
-    /*
-     * The super-metatype.  This must be first in the structure so that it can
-     * be cast to a PyTypeObject *.
-     */
-    PyHeapTypeObject super;
-
-    /* Set if the type is a user implemented Python sub-class. */
-    unsigned wt_user_type : 1;
-
-    /* Set if the type's dictionary contains all lazy attributes. */
-    unsigned wt_dict_complete : 1;
-
-    /* Unused and available for future use. */
-    unsigned wt_unused : 30;
-
-    /* The generated type structure. */
-    sipTypeDef *wt_td;
-
-    /* The list of init extenders. */
-    struct _sipInitExtenderDef *wt_iextend;
-
-    /* The handler called whenever a new user type has been created. */
-    sipNewUserTypeFunc wt_new_user_type_handler;
-
-    /*
-     * For the user to use.  Note that any data structure will leak if the
-     * type is garbage collected.
-     */
-    void *wt_user_data;
-};
-
-
-/*
- * The type of a simple C/C++ wrapper object.
- */
-struct _sipSimpleWrapper {
-    PyObject_HEAD
-
-    /*
-     * The data, initially a pointer to the C/C++ object, as interpreted by the
-     * access function.
-     */
-    void *data;
-
-    /* The optional access function. */
-    sipAccessFunc access_func;
-
-    /* Object flags. */
-    unsigned sw_flags;
-
-    /* The optional dictionary of extra references keyed by argument number. */
-    PyObject *extra_refs;
-
-    /* For the user to use. */
-    PyObject *user;
-
-    /* The instance dictionary. */
-    PyObject *dict;
-
-    /* The main instance if this is a mixin. */
-    PyObject *mixin_main;
-
-    /* Next object at this address. */
-    struct _sipSimpleWrapper *next;
-};
-
-
-/*
- * The type of a C/C++ wrapper object that supports parent/child relationships.
- */
-struct _sipWrapper {
-    /* The super-type. */
-    sipSimpleWrapper super;
-
-    /* First child object. */
-    struct _sipWrapper *first_child;
-
-    /* Next sibling. */
-    struct _sipWrapper *sibling_next;
-
-    /* Previous sibling. */
-    struct _sipWrapper *sibling_prev;
-
-    /* Owning object. */
-    struct _sipWrapper *parent;
-};
-
-
-/*
- * The meta-type of an enum type.  (This is exposed only to support the
- * deprecated sipConvertFromNamedEnum() macro.)
- */
-struct _sipEnumTypeObject {
-    /*
-     * The super-metatype.  This must be first in the structure so that it can
-     * be cast to a PyTypeObject *.
-     */
-    PyHeapTypeObject super;
-
-    /* The generated type structure. */
-    struct _sipTypeDef *type;
-};
-#endif
 
 
 /*
@@ -1744,30 +1631,6 @@ typedef struct _sipQtAPI {
 #define SIP_ACCFUNC         0x0008  /* If there is an access function. */
 #define SIP_NOT_IN_MAP      0x0010  /* If Python object is not in the map. */
 
-#if !defined(Py_LIMITED_API)
-#define SIP_PY_OWNED        0x0020  /* If owned by Python. */
-#define SIP_SHARE_MAP       0x0040  /* If the map slot might be occupied. */
-#define SIP_CPP_HAS_REF     0x0080  /* If C/C++ has a reference. */
-#define SIP_POSSIBLE_PROXY  0x0100  /* If there might be a proxy slot. */
-#define SIP_ALIAS           0x0200  /* If it is an alias. */
-#define SIP_CREATED         0x0400  /* If the C/C++ object has been created. */
-
-#define sipIsDerived(sw)    ((sw)->sw_flags & SIP_DERIVED_CLASS)
-#define sipIsIndirect(sw)   ((sw)->sw_flags & SIP_INDIRECT)
-#define sipIsAccessFunc(sw) ((sw)->sw_flags & SIP_ACCFUNC)
-#define sipNotInMap(sw)     ((sw)->sw_flags & SIP_NOT_IN_MAP)
-#define sipSetNotInMap(sw)  ((sw)->sw_flags |= SIP_NOT_IN_MAP)
-#define sipIsPyOwned(sw)    ((sw)->sw_flags & SIP_PY_OWNED)
-#define sipSetPyOwned(sw)   ((sw)->sw_flags |= SIP_PY_OWNED)
-#define sipResetPyOwned(sw) ((sw)->sw_flags &= ~SIP_PY_OWNED)
-#define sipCppHasRef(sw)    ((sw)->sw_flags & SIP_CPP_HAS_REF)
-#define sipSetCppHasRef(sw) ((sw)->sw_flags |= SIP_CPP_HAS_REF)
-#define sipResetCppHasRef(sw)   ((sw)->sw_flags &= ~SIP_CPP_HAS_REF)
-#define sipPossibleProxy(sw)    ((sw)->sw_flags & SIP_POSSIBLE_PROXY)
-#define sipSetPossibleProxy(sw) ((sw)->sw_flags |= SIP_POSSIBLE_PROXY)
-#define sipIsAlias(sw)      ((sw)->sw_flags & SIP_ALIAS)
-#define sipWasCreated(sw)   ((sw)->sw_flags & SIP_CREATED)
-#endif
 
 #define SIP_TYPE_TYPE_MASK  0x0007  /* The type type mask. */
 #define SIP_TYPE_CLASS      0x0000  /* If the type is a C++ class. */
@@ -1800,7 +1663,6 @@ typedef struct _sipQtAPI {
  * These are deprecated.
  */
 #define sipClassName(w)     PyString_FromString(Py_TYPE(w)->tp_name)
-#define sipIsExactWrappedType(wt)   (sipTypeAsPyTypeObject((wt)->wt_td) == (PyTypeObject *)(wt))
 
 
 /*

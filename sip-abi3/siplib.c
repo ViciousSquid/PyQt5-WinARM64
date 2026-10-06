@@ -26,9 +26,9 @@
 
 /*
  * The Python metatype for a C++ wrapper type.  We inherit everything from the
- * standard Python metatype except the init and getattro methods and the size
- * of the type object created is increased to accomodate the extra information
- * we associate with a wrapped type.
+ * standard Python metatype except the init and getattro methods.  The extra
+ * information we associate with a wrapped type is held as PEP 697 type data
+ * (see sipWrapperTypeData).
  */
 
 static PyObject *sipWrapperType_alloc(PyTypeObject *self, Py_ssize_t nitems);
@@ -38,205 +38,36 @@ static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
 static int sipWrapperType_setattro(PyObject *self, PyObject *name,
         PyObject *value);
 
-PyTypeObject sipWrapperType_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    "sip.wrappertype",      /* tp_name */
-    sizeof (sipWrapperType),    /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    0,                      /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_as_async (Python v3.5), tp_compare (Python v2) */
-    0,                      /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    0,                      /* tp_as_mapping */
-    0,                      /* tp_hash */
-    0,                      /* tp_call */
-    0,                      /* tp_str */
-    sipWrapperType_getattro,    /* tp_getattro */
-    sipWrapperType_setattro,    /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,   /* tp_flags */
-    0,                      /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    0,                      /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    (initproc)sipWrapperType_init,  /* tp_init */
-    sipWrapperType_alloc,   /* tp_alloc */
-    0,                      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-    0,                      /* tp_finalize */
-    0,                      /* tp_vectorcall */
+static PyType_Slot sipWrapperType_Slots[] = {
+    {Py_tp_getattro, sipWrapperType_getattro},
+    {Py_tp_setattro, sipWrapperType_setattro},
+    {Py_tp_init, sipWrapperType_init},
+    {Py_tp_alloc, sipWrapperType_alloc},
+    {0, NULL}
 };
+
+static PyType_Spec sipWrapperType_Spec = {
+    "sip.wrappertype",
+    -(int)sizeof (sipWrapperTypeData),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    sipWrapperType_Slots
+};
+
+PyTypeObject *sipWrapperType_Type;
 
 
 /*
- * The Python type that is the super-type for all C++ wrapper types that
- * support parent/child relationships.
+ * The Python type that is the super-type for all C++ wrapper types and the
+ * one that is the super-type for all C++ wrapper types that support
+ * parent/child relationships.  Their specifications are defined with their
+ * slot implementations.
  */
+static PyType_Spec sipSimpleWrapper_Spec;
+static PyType_Spec sipWrapper_Spec;
 
-static int sipWrapper_clear(sipWrapper *self);
-static void sipWrapper_dealloc(sipWrapper *self);
-static int sipWrapper_traverse(sipWrapper *self, visitproc visit, void *arg);
-
-static sipWrapperType sipWrapper_Type = {
-#if !defined(STACKLESS)
-    {
-#endif
-        {
-            PyVarObject_HEAD_INIT(&sipWrapperType_Type, 0)
-            "sip.wrapper",  /* tp_name */
-            sizeof (sipWrapper),    /* tp_basicsize */
-            0,              /* tp_itemsize */
-            (destructor)sipWrapper_dealloc, /* tp_dealloc */
-            0,              /* tp_print */
-            0,              /* tp_getattr */
-            0,              /* tp_setattr */
-            0,              /* tp_as_async (Python v3.5), tp_compare (Python v2) */
-            0,              /* tp_repr */
-            0,              /* tp_as_number */
-            0,              /* tp_as_sequence */
-            0,              /* tp_as_mapping */
-            0,              /* tp_hash */
-            0,              /* tp_call */
-            0,              /* tp_str */
-            0,              /* tp_getattro */
-            0,              /* tp_setattro */
-            0,              /* tp_as_buffer */
-            Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,  /* tp_flags */
-            0,              /* tp_doc */
-            (traverseproc)sipWrapper_traverse,  /* tp_traverse */
-            (inquiry)sipWrapper_clear,  /* tp_clear */
-            0,              /* tp_richcompare */
-            0,              /* tp_weaklistoffset */
-            0,              /* tp_iter */
-            0,              /* tp_iternext */
-            0,              /* tp_methods */
-            0,              /* tp_members */
-            0,              /* tp_getset */
-            0,              /* tp_base */
-            0,              /* tp_dict */
-            0,              /* tp_descr_get */
-            0,              /* tp_descr_set */
-            0,              /* tp_dictoffset */
-            0,              /* tp_init */
-            0,              /* tp_alloc */
-            0,              /* tp_new */
-            0,              /* tp_free */
-            0,              /* tp_is_gc */
-            0,              /* tp_bases */
-            0,              /* tp_mro */
-            0,              /* tp_cache */
-            0,              /* tp_subclasses */
-            0,              /* tp_weaklist */
-            0,              /* tp_del */
-            0,              /* tp_version_tag */
-            0,              /* tp_finalize */
-            0,              /* tp_vectorcall */
-        },
-        {
-            0,              /* am_await */
-            0,              /* am_aiter */
-            0,              /* am_anext */
-        },
-        {
-            0,              /* nb_add */
-            0,              /* nb_subtract */
-            0,              /* nb_multiply */
-            0,              /* nb_remainder */
-            0,              /* nb_divmod */
-            0,              /* nb_power */
-            0,              /* nb_negative */
-            0,              /* nb_positive */
-            0,              /* nb_absolute */
-            0,              /* nb_bool */
-            0,              /* nb_invert */
-            0,              /* nb_lshift */
-            0,              /* nb_rshift */
-            0,              /* nb_and */
-            0,              /* nb_xor */
-            0,              /* nb_or */
-            0,              /* nb_int */
-            0,              /* nb_reserved */
-            0,              /* nb_float */
-            0,              /* nb_inplace_add */
-            0,              /* nb_inplace_subtract */
-            0,              /* nb_inplace_multiply */
-            0,              /* nb_inplace_remainder */
-            0,              /* nb_inplace_power */
-            0,              /* nb_inplace_lshift */
-            0,              /* nb_inplace_rshift */
-            0,              /* nb_inplace_and */
-            0,              /* nb_inplace_xor */
-            0,              /* nb_inplace_or */
-            0,              /* nb_floor_divide */
-            0,              /* nb_true_divide */
-            0,              /* nb_inplace_floor_divide */
-            0,              /* nb_inplace_true_divide */
-            0,              /* nb_index */
-            0,              /* nb_matrix_multiply */
-            0,              /* nb_inplace_matrix_multiply */
-        },
-        {
-            0,              /* mp_length */
-            0,              /* mp_subscript */
-            0,              /* mp_ass_subscript */
-        },
-        {
-            0,              /* sq_length */
-            0,              /* sq_concat */
-            0,              /* sq_repeat */
-            0,              /* sq_item */
-            0,              /* was_sq_slice */
-            0,              /* sq_ass_item */
-            0,              /* was_sq_ass_slice */
-            0,              /* sq_contains */
-            0,              /* sq_inplace_concat */
-            0,              /* sq_inplace_repeat */
-        },
-        {
-            0,              /* bf_getbuffer */
-            0,              /* bf_releasebuffer */
-        },
-        0,                  /* ht_name */
-        0,                  /* ht_slots */
-        0,                  /* ht_qualname */
-        0,                  /* ht_cached_keys */
-#if PY_VERSION_HEX >= 0x03090000
-        0,                  /* ht_module */
-#endif
-#if !defined(STACKLESS)
-    },
-#endif
-    0,                      /* wt_user_type */
-    0,                      /* wt_dict_complete */
-    0,                      /* wt_unused */
-    0,                      /* wt_td */
-    0,                      /* wt_iextend */
-    0,                      /* wt_new_user_type_handler */
-    0,                      /* wt_user_data */
-};
+PyTypeObject *sipSimpleWrapper_Type;
+PyTypeObject *sipWrapper_Type;
 
 
 static void sip_api_bad_catcher_result(PyObject *method);
@@ -401,17 +232,19 @@ static sipExceptionHandler sip_api_next_exception_handler(void **statep);
 
 
 /*
- * The data structure that represents the SIP API.
+ * The data structure that represents the SIP API.  The type objects are heap
+ * types so their entries are filled in by sip_init_library() once the types
+ * have been created.
  */
-static const sipAPIDef sip_api = {
+static sipAPIDef sip_api = {
     /* This must be first. */
     sip_api_export_module,
     /*
      * The following are part of the public API.
      */
-    (PyTypeObject *)&sipSimpleWrapper_Type,
-    (PyTypeObject *)&sipWrapper_Type,
-    &sipWrapperType_Type,
+    NULL,                   /* api_simplewrapper_type */
+    NULL,                   /* api_wrapper_type */
+    NULL,                   /* api_wrappertype_type */
     &sipVoidPtr_Type,
 
     sip_api_bad_catcher_result,
@@ -714,61 +547,25 @@ static PyObject *sipEnumType_getattro(PyObject *self, PyObject *name);
 
 
 /*
- * The type data structure.  We inherit everything from the standard Python
- * metatype and the size of the type object created is increased to accomodate
- * the extra information we associate with a named enum type.
+ * The type specification.  We inherit everything from the standard Python
+ * metatype.  The extra information we associate with a named enum type is held
+ * as PEP 697 type data (see sipEnumTypeData).
  */
-static PyTypeObject sipEnumType_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    "sip.enumtype",         /* tp_name */
-    sizeof (sipEnumTypeObject), /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    0,                      /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_as_async (Python v3.5), tp_compare (Python v2) */
-    0,                      /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    0,                      /* tp_as_mapping */
-    0,                      /* tp_hash */
-    0,                      /* tp_call */
-    0,                      /* tp_str */
-    sipEnumType_getattro,   /* tp_getattro */
-    0,                      /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,   /* tp_flags */
-    0,                      /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    0,                      /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    sipEnumType_alloc,      /* tp_alloc */
-    0,                      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-    0,                      /* tp_finalize */
-    0,                      /* tp_vectorcall */
+static PyType_Slot sipEnumType_Slots[] = {
+    {Py_tp_getattro, sipEnumType_getattro},
+    {Py_tp_alloc, sipEnumType_alloc},
+    {0, NULL}
 };
+
+static PyType_Spec sipEnumType_Spec = {
+    "sip.enumtype",
+    -(int)sizeof (sipEnumTypeData),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    sipEnumType_Slots
+};
+
+PyTypeObject *sipEnumType_Type;
 
 
 sipQtAPI *sipQtSupport = NULL;
@@ -979,6 +776,12 @@ static int is_subtype(const sipClassTypeDef *ctd,
 static PyObject *import_module_attr(const char *module, const char *attr);
 static const sipContainerDef *get_container(const sipTypeDef *td);
 static PyObject *get_qualname(const sipTypeDef *td, PyObject *name);
+static int set_qualname(PyObject *py_type, const sipTypeDef *scope_td,
+        PyObject *name);
+static int type_setattro(PyObject *py_type, PyObject *name, PyObject *value);
+static PyObject *sip_type_dict(PyTypeObject *py_type);
+static int type_setattr(PyObject *py_type, const char *name,
+        PyObject *value);
 static int convert_to_enum(PyObject *obj, const sipTypeDef *td, int allow_int);
 static void handle_failed_int_conversion(sipParseFailure *pf, PyObject *arg);
 static void enum_expected(PyObject *obj, const sipTypeDef *td);
@@ -1056,26 +859,25 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
         }
     }
 
-    /* Initialise the types. */
-    sipWrapperType_Type.tp_base = &PyType_Type;
-
-    if (PyType_Ready(&sipWrapperType_Type) < 0)
+    /*
+     * Create the types.  The references are owned by the module for the
+     * lifetime of the interpreter (as the static types they replace were).
+     */
+    if ((sipWrapperType_Type = (PyTypeObject *)PyType_FromSpecWithBases(&sipWrapperType_Spec, (PyObject *)&PyType_Type)) == NULL)
         return NULL;
 
-    if (PyType_Ready((PyTypeObject *)&sipSimpleWrapper_Type) < 0)
+    if ((sipSimpleWrapper_Type = (PyTypeObject *)PyType_FromMetaclass(sipWrapperType_Type, NULL, &sipSimpleWrapper_Spec, NULL)) == NULL)
         return NULL;
 
-    if (sip_api_register_py_type((PyTypeObject *)&sipSimpleWrapper_Type) < 0)
+    if (sip_api_register_py_type(sipSimpleWrapper_Type) < 0)
         return NULL;
 
-#if defined(STACKLESS)
-    sipWrapper_Type.super.tp_base = (PyTypeObject *)&sipSimpleWrapper_Type;
-#else
-    sipWrapper_Type.super.ht_type.tp_base = (PyTypeObject *)&sipSimpleWrapper_Type;
-#endif
-
-    if (PyType_Ready((PyTypeObject *)&sipWrapper_Type) < 0)
+    if ((sipWrapper_Type = (PyTypeObject *)PyType_FromMetaclass(sipWrapperType_Type, NULL, &sipWrapper_Spec, (PyObject *)sipSimpleWrapper_Type)) == NULL)
         return NULL;
+
+    sip_api.api_simplewrapper_type = sipSimpleWrapper_Type;
+    sip_api.api_wrapper_type = sipWrapper_Type;
+    sip_api.api_wrappertype_type = sipWrapperType_Type;
 
     if (PyType_Ready(&sipMethodDescr_Type) < 0)
         return NULL;
@@ -1083,9 +885,7 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
     if (PyType_Ready(&sipVariableDescr_Type) < 0)
         return NULL;
 
-    sipEnumType_Type.tp_base = &PyType_Type;
-
-    if (PyType_Ready(&sipEnumType_Type) < 0)
+    if ((sipEnumType_Type = (PyTypeObject *)PyType_FromSpecWithBases(&sipEnumType_Spec, (PyObject *)&PyType_Type)) == NULL)
         return NULL;
 
     if (PyType_Ready(&sipVoidPtr_Type) < 0)
@@ -1095,13 +895,13 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
         return NULL;
 
     /* Add the public types. */
-    if (PyDict_SetItemString(mod_dict, "wrappertype", (PyObject *)&sipWrapperType_Type) < 0)
+    if (PyDict_SetItemString(mod_dict, "wrappertype", (PyObject *)sipWrapperType_Type) < 0)
         return NULL;
 
-    if (PyDict_SetItemString(mod_dict, "simplewrapper", (PyObject *)&sipSimpleWrapper_Type) < 0)
+    if (PyDict_SetItemString(mod_dict, "simplewrapper", (PyObject *)sipSimpleWrapper_Type) < 0)
         return NULL;
 
-    if (PyDict_SetItemString(mod_dict, "wrapper", (PyObject *)&sipWrapper_Type) < 0)
+    if (PyDict_SetItemString(mod_dict, "wrapper", (PyObject *)sipWrapper_Type) < 0)
         return NULL;
 
     if (PyDict_SetItemString(mod_dict, "voidptr", (PyObject *)&sipVoidPtr_Type) < 0)
@@ -1276,7 +1076,7 @@ static PyObject *dumpWrapper(PyObject *self, PyObject *arg)
 
     (void)self;
 
-    if (!PyObject_TypeCheck(arg, (PyTypeObject *)&sipSimpleWrapper_Type))
+    if (!PyObject_TypeCheck(arg, sipSimpleWrapper_Type))
     {
         PyErr_Format(PyExc_TypeError,
                 "dump() argument 1 must be sip.simplewrapper, not %s",
@@ -1293,7 +1093,7 @@ static PyObject *dumpWrapper(PyObject *self, PyObject *arg)
     printf("    Created by: %s\n", (sipIsDerived(sw) ? "Python" : "C/C++"));
     printf("    To be destroyed by: %s\n", (sipIsPyOwned(sw) ? "Python" : "C/C++"));
 
-    if (PyObject_TypeCheck((PyObject *)sw, (PyTypeObject *)&sipWrapper_Type))
+    if (PyObject_TypeCheck((PyObject *)sw, sipWrapper_Type))
     {
         sipWrapper *w = (sipWrapper *)sw;
 
@@ -1334,7 +1134,7 @@ static PyObject *transferTo(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (PyArg_ParseTuple(args, "O!O:transferto", &sipWrapper_Type, &w, &owner))
+    if (PyArg_ParseTuple(args, "O!O:transferto", sipWrapper_Type, &w, &owner))
     {
         if (owner == Py_None)
         {
@@ -1344,7 +1144,7 @@ static PyObject *transferTo(PyObject *self, PyObject *args)
              */
             owner = NULL;
         }
-        else if (!PyObject_TypeCheck(owner, (PyTypeObject *)&sipWrapper_Type))
+        else if (!PyObject_TypeCheck(owner, sipWrapper_Type))
         {
             PyErr_Format(PyExc_TypeError, "transferto() argument 2 must be sip.wrapper, not %s", Py_TYPE(owner)->tp_name);
             return NULL;
@@ -1369,7 +1169,7 @@ static PyObject *transferBack(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (PyArg_ParseTuple(args, "O!:transferback", &sipWrapper_Type, &w))
+    if (PyArg_ParseTuple(args, "O!:transferback", sipWrapper_Type, &w))
     {
         sip_api_transfer_back(w);
 
@@ -1394,12 +1194,12 @@ static PyObject *assign(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!O!:assign", &sipSimpleWrapper_Type, &dst, &sipSimpleWrapper_Type, &src))
+    if (!PyArg_ParseTuple(args, "O!O!:assign", sipSimpleWrapper_Type, &dst, sipSimpleWrapper_Type, &src))
         return NULL;
 
     /* Get the assignment helper. */
     dst_type = Py_TYPE(dst);
-    td = ((sipWrapperType *)dst_type)->wt_td;
+    td = sipWrapperTypeTD((sipWrapperType *)dst_type);
 
     if (sipTypeIsMapped(td))
         assign_helper = ((const sipMappedTypeDef *)td)->mtd_assign;
@@ -1460,7 +1260,7 @@ static PyObject *cast(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!O!:cast", &sipSimpleWrapper_Type, &sw, &sipWrapperType_Type, &wt))
+    if (!PyArg_ParseTuple(args, "O!O!:cast", sipSimpleWrapper_Type, &sw, sipWrapperType_Type, &wt))
         return NULL;
 
     ft = Py_TYPE(sw);
@@ -1469,7 +1269,7 @@ static PyObject *cast(PyObject *self, PyObject *args)
     if (ft == tt || PyType_IsSubtype(tt, ft))
         td = NULL;
     else if (PyType_IsSubtype(ft, tt))
-        td = wt->wt_td;
+        td = sipWrapperTypeTD(wt);
     else
     {
         PyErr_SetString(PyExc_TypeError, "argument 1 of cast() must be an instance of a sub or super-type of argument 2");
@@ -1483,7 +1283,7 @@ static PyObject *cast(PyObject *self, PyObject *args)
      * We don't put this new object into the map so that the original object is
      * always found.  It would also totally confuse the map logic.
      */
-    return wrap_simple_instance(addr, wt->wt_td, NULL,
+    return wrap_simple_instance(addr, sipWrapperTypeTD(wt), NULL,
             (sw->sw_flags | SIP_NOT_IN_MAP) & ~SIP_PY_OWNED);
 }
 
@@ -1499,7 +1299,7 @@ static PyObject *callDtor(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!:delete", &sipSimpleWrapper_Type, &sw))
+    if (!PyArg_ParseTuple(args, "O!:delete", sipSimpleWrapper_Type, &sw))
         return NULL;
 
     addr = getPtrTypeDef(sw, &ctd);
@@ -1526,7 +1326,7 @@ static PyObject *isDeleted(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!:isdeleted", &sipSimpleWrapper_Type, &sw))
+    if (!PyArg_ParseTuple(args, "O!:isdeleted", sipSimpleWrapper_Type, &sw))
         return NULL;
 
     res = (sip_api_get_address(sw) == NULL ? Py_True : Py_False);
@@ -1546,7 +1346,7 @@ static PyObject *isPyCreated(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!:ispycreated", &sipSimpleWrapper_Type, &sw))
+    if (!PyArg_ParseTuple(args, "O!:ispycreated", sipSimpleWrapper_Type, &sw))
         return NULL;
 
     /* sipIsDerived() is a misnomer. */
@@ -1567,7 +1367,7 @@ static PyObject *isPyOwned(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!:ispyowned", &sipSimpleWrapper_Type, &sw))
+    if (!PyArg_ParseTuple(args, "O!:ispyowned", sipSimpleWrapper_Type, &sw))
         return NULL;
 
     res = (sipIsPyOwned(sw) ? Py_True : Py_False);
@@ -1586,7 +1386,7 @@ static PyObject *setDeleted(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (!PyArg_ParseTuple(args, "O!:setdeleted", &sipSimpleWrapper_Type, &sw))
+    if (!PyArg_ParseTuple(args, "O!:setdeleted", sipSimpleWrapper_Type, &sw))
         return NULL;
 
     clear_wrapper(sw);
@@ -1605,7 +1405,7 @@ static PyObject *unwrapInstance(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (PyArg_ParseTuple(args, "O!:unwrapinstance", &sipSimpleWrapper_Type, &sw))
+    if (PyArg_ParseTuple(args, "O!:unwrapinstance", sipSimpleWrapper_Type, &sw))
     {
         void *addr;
 
@@ -1635,8 +1435,8 @@ static PyObject *wrapInstance(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (PyArg_ParseTuple(args, "KO!:wrapinstance", &addr, &sipWrapperType_Type, &wt))
-        return sip_api_convert_from_type((void *)addr, wt->wt_td, NULL);
+    if (PyArg_ParseTuple(args, "KO!:wrapinstance", &addr, sipWrapperType_Type, &wt))
+        return sip_api_convert_from_type((void *)addr, sipWrapperTypeTD(wt), NULL);
 
     return NULL;
 }
@@ -1911,8 +1711,8 @@ static int sip_api_init_module(sipExportedModuleDef *client,
             {
                 sipWrapperType *wt = (sipWrapperType *)sipTypeAsPyTypeObject(td);
 
-                ie->ie_next = wt->wt_iextend;
-                wt->wt_iextend = ie;
+                ie->ie_next = sipGetWrapperTypeData(wt)->wt_iextend;
+                sipGetWrapperTypeData(wt)->wt_iextend = ie;
             }
 
             ++ie;
@@ -2468,7 +2268,7 @@ static PyObject *buildObject(PyObject *obj, const char *fmt, va_list va)
                 PyTypeObject *et = va_arg(va, PyTypeObject *);
 
                 el = sip_api_convert_from_enum(ev,
-                        ((const sipEnumTypeObject *)et)->type);
+                        sipGetEnumTypeData(et)->type);
             }
 
             break;
@@ -2589,7 +2389,7 @@ static PyObject *buildObject(PyObject *obj, const char *fmt, va_list va)
                 sipWrapperType *wt = va_arg(va, sipWrapperType *);
                 PyObject *xfer = va_arg(va, PyObject *);
 
-                el = sip_api_convert_from_new_type(p, wt->wt_td, xfer);
+                el = sip_api_convert_from_new_type(p, sipWrapperTypeTD(wt), xfer);
             }
 
             break;
@@ -2611,7 +2411,7 @@ static PyObject *buildObject(PyObject *obj, const char *fmt, va_list va)
                 sipWrapperType *wt = va_arg(va, sipWrapperType *);
                 PyObject *xfer = va_arg(va, PyObject *);
 
-                el = sip_api_convert_from_type(p, wt->wt_td, xfer);
+                el = sip_api_convert_from_type(p, sipWrapperTypeTD(wt), xfer);
             }
 
             break;
@@ -2953,7 +2753,7 @@ static int parseResult(PyObject *method, PyObject *res,
                 {
                     PyTypeObject *et = va_arg(va, PyTypeObject *);
                     int *p = va_arg(va, int *);
-                    int v = sip_api_convert_to_enum(arg, ((sipEnumTypeObject *)et)->type);
+                    int v = sip_api_convert_to_enum(arg, sipGetEnumTypeData(et)->type);
 
                     if (PyErr_Occurred())
                         invalid = TRUE;
@@ -3262,7 +3062,7 @@ static int parseResult(PyObject *method, PyObject *res,
 
                         cpp = va_arg(va, void **);
 
-                        *cpp = sip_api_force_convert_to_type(arg, type->wt_td, (flags & FMT_RP_FACTORY ? arg : NULL), (flags & FMT_RP_DEREF ? SIP_NOT_NONE : 0), state, &iserr);
+                        *cpp = sip_api_force_convert_to_type(arg, sipWrapperTypeTD(type), (flags & FMT_RP_FACTORY ? arg : NULL), (flags & FMT_RP_DEREF ? SIP_NOT_NONE : 0), state, &iserr);
 
                         if (iserr)
                             invalid = TRUE;
@@ -6057,7 +5857,7 @@ static void sip_api_instance_destroyed_ex(sipSimpleWrapper **sipSelfp)
             sipResetCppHasRef(sipSelf);
             Py_DECREF(sipSelf);
         }
-        else if (PyObject_TypeCheck((PyObject *)sipSelf, (PyTypeObject *)&sipWrapper_Type))
+        else if (PyObject_TypeCheck((PyObject *)sipSelf, sipWrapper_Type))
         {
             removeFromParent((sipWrapper *)sipSelf);
         }
@@ -6214,7 +6014,7 @@ static PyObject *getDefaultBase(void)
     /* Only do this once. */
     if (default_base == NULL)
     {
-        if ((default_base = PyTuple_Pack(1, (PyObject *)&sipWrapper_Type)) == NULL)
+        if ((default_base = PyTuple_Pack(1, (PyObject *)sipWrapper_Type)) == NULL)
             return NULL;
     }
 
@@ -6235,7 +6035,7 @@ static PyObject *getDefaultSimpleBase(void)
     /* Only do this once. */
     if (default_simple_base == NULL)
     {
-        if ((default_simple_base = PyTuple_Pack(1, (PyObject *)&sipSimpleWrapper_Type)) == NULL)
+        if ((default_simple_base = PyTuple_Pack(1, (PyObject *)sipSimpleWrapper_Type)) == NULL)
             return NULL;
     }
 
@@ -6318,16 +6118,8 @@ static PyObject *createContainerType(sipContainerDef *cod, sipTypeDef *td,
     /* Fix __qualname__ if there is a scope. */
     if (scope_td != NULL)
     {
-        PyHeapTypeObject *ht;
-        PyObject *qualname = get_qualname(scope_td, name);
-
-        if (qualname == NULL)
+        if (set_qualname(py_type, scope_td, name) < 0)
             goto reltype;
-
-        ht = (PyHeapTypeObject *)py_type;
-
-        Py_CLEAR(ht->ht_qualname);
-        ht->ht_qualname = qualname;
     }
 
     /* Add the type to the "parent" dictionary. */
@@ -6528,7 +6320,7 @@ static int createMappedType(sipExportedModuleDef *client,
     if ((type_dict = createTypeDict(client)) == NULL)
         goto relbases;
 
-    if (createContainerType(&mtd->mtd_container, (sipTypeDef *)mtd, bases, (PyObject *)&sipWrapperType_Type, mod_dict, type_dict, client) == NULL)
+    if (createContainerType(&mtd->mtd_container, (sipTypeDef *)mtd, bases, (PyObject *)sipWrapperType_Type, mod_dict, type_dict, client) == NULL)
         goto reldict;
 
     /* We can now release our references. */
@@ -6715,7 +6507,7 @@ static PyObject *unpickle_enum(PyObject *obj, PyObject *args)
  */
 static PyObject *pickle_enum(PyObject *obj, PyObject *args)
 {
-    sipTypeDef *td = ((sipEnumTypeObject *)Py_TYPE(obj))->type;
+    sipTypeDef *td = sipGetEnumTypeData(Py_TYPE(obj))->type;
 
     (void)args;
 
@@ -6803,8 +6595,7 @@ static PyObject *createUnscopedEnum(sipExportedModuleDef *client,
         sipEnumTypeDef *etd, PyObject *name)
 {
     static PyObject *bases = NULL;
-    PyObject *type_dict, *args;
-    sipEnumTypeObject *eto;
+    PyObject *type_dict, *args, *eto;
 
     /* Create the base type tuple if it hasn't already been done. */
     if (bases == NULL)
@@ -6826,8 +6617,7 @@ static PyObject *createUnscopedEnum(sipExportedModuleDef *client,
     /* Pass the type via the back door. */
     assert(currentType == NULL);
     currentType = &etd->etd_base;
-    eto = (sipEnumTypeObject *)PyObject_Call((PyObject *)&sipEnumType_Type,
-            args, NULL);
+    eto = PyObject_Call((PyObject *)sipEnumType_Type, args, NULL);
     currentType = NULL;
 
     Py_DECREF(args);
@@ -6844,18 +6634,14 @@ static PyObject *createUnscopedEnum(sipExportedModuleDef *client,
      if (etd->etd_scope >= 0)
      {
         /* Append the name of the enum to the scope's __qualname__. */
-        Py_CLEAR(eto->super.ht_qualname);
-        eto->super.ht_qualname = get_qualname(
-                client->em_types[etd->etd_scope], name);
-
-        if (eto->super.ht_qualname == NULL)
+        if (set_qualname(eto, client->em_types[etd->etd_scope], name) < 0)
         {
-            Py_DECREF((PyObject *)eto);
+            Py_DECREF(eto);
             return NULL;
         }
     }
 
-    return (PyObject *)eto;
+    return eto;
 }
 
 
@@ -7240,14 +7026,16 @@ static PyObject *create_function(PyMethodDef *ml)
 static int add_lazy_attrs(sipTypeDef *td)
 {
     sipWrapperType *wt = (sipWrapperType *)sipTypeAsPyTypeObject(td);
+    sipWrapperTypeData *wtd = sipGetWrapperTypeData(wt);
     PyObject *dict;
     sipAttrGetter *ag;
 
     /* Handle the trivial case. */
-    if (wt->wt_dict_complete)
+    if (wtd->wt_dict_complete)
         return 0;
 
-    dict = ((PyTypeObject *)wt)->tp_dict;
+    if ((dict = sip_type_dict((PyTypeObject *)wt)) == NULL)
+        return -1;
 
     if (sipTypeIsMapped(td))
     {
@@ -7274,7 +7062,7 @@ static int add_lazy_attrs(sipTypeDef *td)
             if (ag->getter(td, dict) < 0)
                 return -1;
 
-    wt->wt_dict_complete = TRUE;
+    wtd->wt_dict_complete = TRUE;
 
     PyType_Modified((PyTypeObject *)wt);
 
@@ -7319,11 +7107,11 @@ static int add_all_lazy_attrs(sipTypeDef *td)
  */
 static const sipTypeDef *sip_api_type_from_py_type_object(PyTypeObject *py_type)
 {
-    if (PyObject_TypeCheck((PyObject *)py_type, &sipWrapperType_Type))
-        return ((sipWrapperType *)py_type)->wt_td;
+    if (PyObject_TypeCheck((PyObject *)py_type, sipWrapperType_Type))
+        return sipWrapperTypeTD((sipWrapperType *)py_type);
 
-    if (PyObject_TypeCheck((PyObject *)py_type, &sipEnumType_Type))
-        return ((sipEnumTypeObject *)py_type)->type;
+    if (PyObject_TypeCheck((PyObject *)py_type, sipEnumType_Type))
+        return sipGetEnumTypeData(py_type)->type;
 
     return NULL;
 }
@@ -7367,7 +7155,7 @@ static int sip_api_can_convert_to_enum(PyObject *obj, const sipTypeDef *td)
     assert(sipTypeIsEnum(td));
 
     /* If the object is an enum then it must be the right enum. */
-    if (PyObject_TypeCheck((PyObject *)Py_TYPE(obj), &sipEnumType_Type))
+    if (PyObject_TypeCheck((PyObject *)Py_TYPE(obj), sipEnumType_Type))
         return (PyObject_TypeCheck(obj, sipTypeAsPyTypeObject(td)));
 
     return PyLong_Check(obj);
@@ -7417,7 +7205,7 @@ static int convert_to_enum(PyObject *obj, const sipTypeDef *td, int allow_int)
     }
     else
     {
-        if (PyObject_TypeCheck((PyObject *)Py_TYPE(obj), &sipEnumType_Type))
+        if (PyObject_TypeCheck((PyObject *)Py_TYPE(obj), sipEnumType_Type))
         {
             if (!PyObject_TypeCheck(obj, sipTypeAsPyTypeObject(td)))
             {
@@ -7914,7 +7702,7 @@ static void sip_api_bad_catcher_result(PyObject *method)
  */
 static void sip_api_transfer_back(PyObject *self)
 {
-    if (self != NULL && PyObject_TypeCheck(self, (PyTypeObject *)&sipWrapper_Type))
+    if (self != NULL && PyObject_TypeCheck(self, sipWrapper_Type))
     {
         sipSimpleWrapper *sw = (sipSimpleWrapper *)self;
 
@@ -7939,7 +7727,7 @@ static void sip_api_transfer_back(PyObject *self)
  */
 static void sip_api_transfer_break(PyObject *self)
 {
-    if (self != NULL && PyObject_TypeCheck(self, (PyTypeObject *)&sipWrapper_Type))
+    if (self != NULL && PyObject_TypeCheck(self, sipWrapper_Type))
     {
         sipSimpleWrapper *sw = (sipSimpleWrapper *)self;
 
@@ -7969,7 +7757,7 @@ static void sip_api_transfer_to(PyObject *self, PyObject *owner)
      * handwritten code that converts a regular Python type - so we can't
      * assume that we can simply cast to sipWrapper.
      */
-    if (self != NULL && PyObject_TypeCheck(self, (PyTypeObject *)&sipWrapper_Type))
+    if (self != NULL && PyObject_TypeCheck(self, sipWrapper_Type))
     {
         sipSimpleWrapper *sw = (sipSimpleWrapper *)self;
 
@@ -8009,7 +7797,7 @@ static void sip_api_transfer_to(PyObject *self, PyObject *owner)
                 sipSetCppHasRef(sw);
             }
         }
-        else if (PyObject_TypeCheck(owner, (PyTypeObject *)&sipWrapper_Type))
+        else if (PyObject_TypeCheck(owner, sipWrapper_Type))
         {
             /*
              * The owner is a Python object (ie. the C++ instance that the
@@ -8434,7 +8222,7 @@ static int sip_api_add_type_instance(PyObject *dict, const char *name,
  */
 static PyObject *getDictFromObject(PyObject *obj)
 {
-    if (PyObject_TypeCheck(obj, (PyTypeObject *)&sipWrapperType_Type))
+    if (PyObject_TypeCheck(obj, sipWrapperType_Type))
         obj = ((PyTypeObject *)obj)->tp_dict;
 
     return obj;
@@ -8518,7 +8306,7 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
      * the MRO).  However that means we must explicitly check that the class
      * hierarchy is fully initialised.
      */
-    if (add_all_lazy_attrs(((sipWrapperType *)Py_TYPE(sipSelf))->wt_td) < 0)
+    if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)Py_TYPE(sipSelf))) < 0)
     {
         Py_DECREF(mname_obj);
         goto release_gil;
@@ -8745,7 +8533,7 @@ void *sip_api_get_cpp_ptr(sipSimpleWrapper *sw, const sipTypeDef *td)
 static void *cast_cpp_ptr(void *ptr, PyTypeObject *src_type,
         const sipTypeDef *dst_type)
 {
-    sipCastFunc cast = ((const sipClassTypeDef *)((sipWrapperType *)src_type)->wt_td)->ctd_cast;
+    sipCastFunc cast = ((const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)src_type))->ctd_cast;
 
     /* C structures and base classes don't have cast functions. */
     if (cast != NULL)
@@ -9614,11 +9402,11 @@ static void *findSlot(PyObject *self, sipPySlotType st)
     PyTypeObject *py_type = Py_TYPE(self);
 
     /* See if it is a wrapper. */
-    if (PyObject_TypeCheck((PyObject *)py_type, &sipWrapperType_Type))
+    if (PyObject_TypeCheck((PyObject *)py_type, sipWrapperType_Type))
     {
         const sipClassTypeDef *ctd;
 
-        ctd = (sipClassTypeDef *)((sipWrapperType *)(py_type))->wt_td;
+        ctd = (sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)(py_type));
 
         slot = findSlotInClass(ctd, st);
     }
@@ -9627,9 +9415,9 @@ static void *findSlot(PyObject *self, sipPySlotType st)
         sipEnumTypeDef *etd;
 
         /* If it is not a wrapper then it must be an enum. */
-        assert(PyObject_TypeCheck((PyObject *)py_type, &sipEnumType_Type));
+        assert(PyObject_TypeCheck((PyObject *)py_type, sipEnumType_Type));
 
-        etd = (sipEnumTypeDef *)((sipEnumTypeObject *)(py_type))->type;
+        etd = (sipEnumTypeDef *)sipGetEnumTypeData(py_type)->type;
 
         assert(etd->etd_pyslots != NULL);
 
@@ -9696,7 +9484,7 @@ static void *findSlotInSlotList(sipPySlotDef *psd, sipPySlotType st)
  */
 static void *getPtrTypeDef(sipSimpleWrapper *self, const sipClassTypeDef **ctd)
 {
-    *ctd = (const sipClassTypeDef *)((sipWrapperType *)Py_TYPE(self))->wt_td;
+    *ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE(self));
 
     return (sipNotInMap(self) ? NULL : sip_api_get_address(self));
 }
@@ -9806,7 +9594,7 @@ static PyObject *sipWrapperType_alloc(PyTypeObject *self, Py_ssize_t nitems)
     {
         assert(!sipTypeIsEnum(currentType));
 
-        ((sipWrapperType *)o)->wt_td = currentType;
+        sipGetWrapperTypeData((sipWrapperType *)o)->wt_td = currentType;
 
         if (sipTypeIsClass(currentType))
         {
@@ -9840,19 +9628,23 @@ static PyObject *sipWrapperType_alloc(PyTypeObject *self, Py_ssize_t nitems)
 static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
         PyObject *kwds)
 {
+    sipWrapperTypeData *wtd = sipGetWrapperTypeData(self);
+    initproc type_init = (initproc)PyType_GetSlot(&PyType_Type, Py_tp_init);
+
     /* Call the standard super-metatype init. */
-    if (PyType_Type.tp_init((PyObject *)self, args, kwds) < 0)
+    if (type_init((PyObject *)self, args, kwds) < 0)
         return -1;
 
     /*
      * If we don't yet have any extra type specific information (because we are
      * a programmer defined sub-class) then get it from the (first) super-type.
      */
-    if (self->wt_td == NULL)
+    if (wtd->wt_td == NULL)
     {
-        PyTypeObject *base = ((PyTypeObject *)self)->tp_base;
+        PyTypeObject *base = (PyTypeObject *)PyType_GetSlot(
+                (PyTypeObject *)self, Py_tp_base);
 
-        self->wt_user_type = TRUE;
+        wtd->wt_user_type = TRUE;
 
         /*
          * We allow the class to use this as a meta-type without being derived
@@ -9861,18 +9653,18 @@ static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
          * from this meta-type.  This condition is indicated by the pointer to
          * the generated type structure being NULL.
          */
-        if (base != NULL && PyObject_TypeCheck((PyObject *)base, (PyTypeObject *)&sipWrapperType_Type))
+        if (base != NULL && PyObject_TypeCheck((PyObject *)base, sipWrapperType_Type))
         {
             /* TODO: Deprecate this mechanism in favour of an event handler. */
             sipNewUserTypeFunc new_user_type_handler;
 
-            self->wt_td = ((sipWrapperType *)base)->wt_td;
+            wtd->wt_td = sipWrapperTypeTD((sipWrapperType *)base);
 
-            if (self->wt_td != NULL)
+            if (wtd->wt_td != NULL)
             {
                 /* Call any new type handler. */
                 new_user_type_handler = find_new_user_type_handler(
-                        (sipWrapperType *)sipTypeAsPyTypeObject(self->wt_td));
+                        (sipWrapperType *)sipTypeAsPyTypeObject(wtd->wt_td));
 
                 if (new_user_type_handler != NULL)
                     if (new_user_type_handler(self) < 0)
@@ -9886,9 +9678,9 @@ static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
          * We must be a generated type so remember the type object in the
          * generated type structure.
          */
-        assert(self->wt_td->td_py_type == NULL);
+        assert(wtd->wt_td->td_py_type == NULL);
 
-        self->wt_td->td_py_type = (PyTypeObject *)self;
+        wtd->wt_td->td_py_type = (PyTypeObject *)self;
     }
 
     return 0;
@@ -9900,7 +9692,7 @@ static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
  */
 static PyObject *sipWrapperType_getattro(PyObject *self, PyObject *name)
 {
-    if (add_all_lazy_attrs(((sipWrapperType *)self)->wt_td) < 0)
+    if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)self)) < 0)
         return NULL;
 
     return PyType_Type.tp_getattro(self, name);
@@ -9913,7 +9705,7 @@ static PyObject *sipWrapperType_getattro(PyObject *self, PyObject *name)
 static int sipWrapperType_setattro(PyObject *self, PyObject *name,
         PyObject *value)
 {
-    if (add_all_lazy_attrs(((sipWrapperType *)self)->wt_td) < 0)
+    if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)self)) < 0)
         return -1;
 
     return PyType_Type.tp_setattro(self, name, value);
@@ -9926,13 +9718,13 @@ static int sipWrapperType_setattro(PyObject *self, PyObject *name,
 static PyObject *sipSimpleWrapper_new(sipWrapperType *wt, PyObject *args,
         PyObject *kwds)
 {
-    sipTypeDef *td = wt->wt_td;
+    sipTypeDef *td = sipWrapperTypeTD(wt);
 
     (void)args;
     (void)kwds;
 
     /* Check the base types are not being used directly. */
-    if (wt == &sipSimpleWrapper_Type || wt == &sipWrapper_Type)
+    if ((PyTypeObject *)wt == sipSimpleWrapper_Type || (PyTypeObject *)wt == sipWrapper_Type)
     {
         PyErr_Format(PyExc_TypeError,
                 "the %s type cannot be instantiated or sub-classed",
@@ -9987,7 +9779,7 @@ static PyObject *sipSimpleWrapper_new(sipWrapperType *wt, PyObject *args,
         }
 
         /* See if it is an abstract type. */
-        if (sipTypeIsAbstract(td) && !wt->wt_user_type && ((sipClassTypeDef *)td)->ctd_init_mixin == NULL)
+        if (sipTypeIsAbstract(td) && !sipGetWrapperTypeData(wt)->wt_user_type && ((sipClassTypeDef *)td)->ctd_init_mixin == NULL)
         {
             PyErr_Format(PyExc_TypeError,
                     "%s.%s represents a C++ abstract class and cannot be instantiated",
@@ -10013,7 +9805,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
     int sipFlags, from_cpp = TRUE;
     sipWrapper *owner;
     sipWrapperType *wt = (sipWrapperType *)Py_TYPE(self);
-    sipTypeDef *td = wt->wt_td;
+    sipTypeDef *td = sipWrapperTypeTD(wt);
     sipClassTypeDef *ctd = (sipClassTypeDef *)td;
     PyObject *unused = NULL;
     sipFinalFunc final_func = find_finalisation(ctd);
@@ -10050,7 +9842,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
         }
         else
         {
-            sipInitExtenderDef *ie = wt->wt_iextend;
+            sipInitExtenderDef *ie = sipGetWrapperTypeData(wt)->wt_iextend;
 
             /*
              * If we have not found an appropriate overload then try any
@@ -10108,7 +9900,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
     }
 
     /* Handler any owner if the type supports the concept. */
-    if (PyObject_TypeCheck((PyObject *)self, (PyTypeObject *)&sipWrapper_Type))
+    if (PyObject_TypeCheck((PyObject *)self, sipWrapper_Type))
     {
         /*
          * The application may be doing something very unadvisable (like
@@ -10119,7 +9911,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
 
         if (owner != NULL)
         {
-            assert(PyObject_TypeCheck((PyObject *)owner, (PyTypeObject *)&sipWrapper_Type));
+            assert(PyObject_TypeCheck((PyObject *)owner, sipWrapper_Type));
 
             addToParent((sipWrapper *)self, (sipWrapper *)owner);
         }
@@ -10223,7 +10015,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
 
         /* Find the next type in the MRO. */
         next = next_in_mro((PyObject *)self,
-                (PyObject *)&sipSimpleWrapper_Type);
+                (PyObject *)sipSimpleWrapper_Type);
 
         /*
          * If the next type in the MRO is object then take a shortcut by not
@@ -10309,7 +10101,7 @@ static int sip_api_init_mixin(PyObject *self, PyObject *args, PyObject *kwds,
     int rc;
     Py_ssize_t pos;
     PyObject *unused, *mixin, *mixin_name, *key, *value;
-    PyTypeObject *self_wt = sipTypeAsPyTypeObject(((sipWrapperType *)Py_TYPE(self))->wt_td);
+    PyTypeObject *self_wt = sipTypeAsPyTypeObject(sipWrapperTypeTD((sipWrapperType *)Py_TYPE(self)));
     PyTypeObject *wt = sipTypeAsPyTypeObject(&ctd->ctd_base);
 
     static PyObject *double_us = NULL;
@@ -10512,10 +10304,10 @@ static sipNewUserTypeFunc find_new_user_type_handler(sipWrapperType *wt)
     sipEncodedTypeDef *sup;
     sipClassTypeDef *ctd;
 
-    if (wt->wt_new_user_type_handler != NULL)
-        return wt->wt_new_user_type_handler;
+    if (sipGetWrapperTypeData(wt)->wt_new_user_type_handler != NULL)
+        return sipGetWrapperTypeData(wt)->wt_new_user_type_handler;
 
-    ctd = (sipClassTypeDef *)wt->wt_td;
+    ctd = (sipClassTypeDef *)sipWrapperTypeTD(wt);
 
     if ((sup = ctd->ctd_supers) != NULL)
     {
@@ -10545,6 +10337,9 @@ static int sipSimpleWrapper_traverse(sipSimpleWrapper *self, visitproc visit,
     int vret;
     void *ptr;
     const sipClassTypeDef *ctd;
+
+    /* Instances of heap types must visit their type. */
+    Py_VISIT(Py_TYPE(self));
 
     /* Call any handwritten traverse code. */
     if ((ptr = getPtrTypeDef(self, &ctd)) != NULL)
@@ -10672,6 +10467,36 @@ static void sipSimpleWrapper_releasebuffer(sipSimpleWrapper *self,
 
 
 /*
+ * Release the memory of an instance of one of our heap types and the
+ * instance's reference to its type.  This is what object.__dealloc__() and
+ * type.__new__()'s subtype_dealloc() did between them for the static types.
+ */
+static void free_instance(PyObject *self)
+{
+    PyTypeObject *tp = Py_TYPE(self);
+    freefunc tp_free = (freefunc)PyType_GetSlot(tp, Py_tp_free);
+
+    tp_free(self);
+    Py_DECREF(tp);
+}
+
+
+/*
+ * Do the first part of deallocating an instance: stop the garbage collector
+ * from seeing it and clear any weak references.  Weak reference callbacks are
+ * invoked before the C/C++ instance is destroyed (as they were when the weak
+ * reference list was added by type.__new__()).
+ */
+static void begin_dealloc(sipSimpleWrapper *self)
+{
+    PyObject_GC_UnTrack((PyObject *)self);
+
+    if (self->weakreflist != NULL)
+        PyObject_ClearWeakRefs((PyObject *)self);
+}
+
+
+/*
  * The instance dealloc slot.
  */
 static void sipSimpleWrapper_dealloc(sipSimpleWrapper *self)
@@ -10680,6 +10505,8 @@ static void sipSimpleWrapper_dealloc(sipSimpleWrapper *self)
 
     /* Save the current exception, if any. */
     PyErr_Fetch(&error_type, &error_value, &error_traceback);
+
+    begin_dealloc(self);
 
     forgetObject(self);
 
@@ -10690,8 +10517,7 @@ static void sipSimpleWrapper_dealloc(sipSimpleWrapper *self)
      */
     sipSimpleWrapper_clear(self);
 
-    /* Call the standard super-type dealloc. */
-    PyBaseObject_Type.tp_dealloc((PyObject *)self);
+    free_instance((PyObject *)self);
 
     /* Restore the saved exception. */
     PyErr_Restore(error_type, error_value, error_traceback);
@@ -10856,157 +10682,67 @@ static int sipSimpleWrapper_set_dict(sipSimpleWrapper *sw, PyObject *value,
 
 
 /*
+ * The __weakref__ getter.  (type.__new__() would have provided this for each
+ * generated type but the weak reference list is now part of
+ * sip.simplewrapper.)
+ */
+static PyObject *sipSimpleWrapper_get_weakref(sipSimpleWrapper *sw,
+        void *closure)
+{
+    (void)closure;
+
+    return Py_NewRef(sw->weakreflist != NULL ? sw->weakreflist : Py_None);
+}
+
+
+/*
  * The table of getters and setters.
  */
 static PyGetSetDef sipSimpleWrapper_getset[] = {
     {(char *)"__dict__", (getter)sipSimpleWrapper_get_dict,
             (setter)sipSimpleWrapper_set_dict, NULL, NULL},
+    {(char *)"__weakref__", (getter)sipSimpleWrapper_get_weakref, NULL, NULL,
+            NULL},
     {NULL, NULL, NULL, NULL, NULL}
 };
 
 
 /*
- * The type data structure.  Note that we pretend to be a mapping object and a
- * sequence object at the same time.  Python will choose one over another,
- * depending on the context, but we implement as much as we can and don't make
- * assumptions about which Python will choose.
+ * The table of members.  These are only used to tell Python where the
+ * instance dictionary and weak reference list are.
  */
-sipWrapperType sipSimpleWrapper_Type = {
-#if !defined(STACKLESS)
-    {
-#endif
-        {
-            PyVarObject_HEAD_INIT(&sipWrapperType_Type, 0)
-            "sip.simplewrapper",    /* tp_name */
-            sizeof (sipSimpleWrapper),  /* tp_basicsize */
-            0,              /* tp_itemsize */
-            (destructor)sipSimpleWrapper_dealloc,   /* tp_dealloc */
-            0,              /* tp_print */
-            0,              /* tp_getattr */
-            0,              /* tp_setattr */
-            0,              /* tp_as_async (Python v3.5), tp_compare (Python v2) */
-            0,              /* tp_repr */
-            0,              /* tp_as_number */
-            0,              /* tp_as_sequence */
-            0,              /* tp_as_mapping */
-            0,              /* tp_hash */
-            0,              /* tp_call */
-            0,              /* tp_str */
-            0,              /* tp_getattro */
-            0,              /* tp_setattro */
-            0,              /* tp_as_buffer */
-            Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,  /* tp_flags */
-            0,              /* tp_doc */
-            (traverseproc)sipSimpleWrapper_traverse,    /* tp_traverse */
-            (inquiry)sipSimpleWrapper_clear,    /* tp_clear */
-            0,              /* tp_richcompare */
-            0,              /* tp_weaklistoffset */
-            0,              /* tp_iter */
-            0,              /* tp_iternext */
-            0,              /* tp_methods */
-            0,              /* tp_members */
-            sipSimpleWrapper_getset,    /* tp_getset */
-            0,              /* tp_base */
-            0,              /* tp_dict */
-            0,              /* tp_descr_get */
-            0,              /* tp_descr_set */
-            offsetof(sipSimpleWrapper, dict),   /* tp_dictoffset */
-            (initproc)sipSimpleWrapper_init,    /* tp_init */
-            0,              /* tp_alloc */
-            (newfunc)sipSimpleWrapper_new,  /* tp_new */
-            0,              /* tp_free */
-            0,              /* tp_is_gc */
-            0,              /* tp_bases */
-            0,              /* tp_mro */
-            0,              /* tp_cache */
-            0,              /* tp_subclasses */
-            0,              /* tp_weaklist */
-            0,              /* tp_del */
-            0,              /* tp_version_tag */
-            0,              /* tp_finalize */
-            0,              /* tp_vectorcall */
-        },
-        {
-            0,              /* am_await */
-            0,              /* am_aiter */
-            0,              /* am_anext */
-        },
-        {
-            0,              /* nb_add */
-            0,              /* nb_subtract */
-            0,              /* nb_multiply */
-            0,              /* nb_remainder */
-            0,              /* nb_divmod */
-            0,              /* nb_power */
-            0,              /* nb_negative */
-            0,              /* nb_positive */
-            0,              /* nb_absolute */
-            0,              /* nb_bool */
-            0,              /* nb_invert */
-            0,              /* nb_lshift */
-            0,              /* nb_rshift */
-            0,              /* nb_and */
-            0,              /* nb_xor */
-            0,              /* nb_or */
-            0,              /* nb_int */
-            0,              /* nb_reserved */
-            0,              /* nb_float */
-            0,              /* nb_inplace_add */
-            0,              /* nb_inplace_subtract */
-            0,              /* nb_inplace_multiply */
-            0,              /* nb_inplace_remainder */
-            0,              /* nb_inplace_power */
-            0,              /* nb_inplace_lshift */
-            0,              /* nb_inplace_rshift */
-            0,              /* nb_inplace_and */
-            0,              /* nb_inplace_xor */
-            0,              /* nb_inplace_or */
-            0,              /* nb_floor_divide */
-            0,              /* nb_true_divide */
-            0,              /* nb_inplace_floor_divide */
-            0,              /* nb_inplace_true_divide */
-            0,              /* nb_index */
-            0,              /* nb_matrix_multiply */
-            0,              /* nb_inplace_matrix_multiply */
-        },
-        {
-            0,              /* mp_length */
-            0,              /* mp_subscript */
-            0,              /* mp_ass_subscript */
-        },
-        {
-            0,              /* sq_length */
-            0,              /* sq_concat */
-            0,              /* sq_repeat */
-            0,              /* sq_item */
-            0,              /* was_sq_slice */
-            0,              /* sq_ass_item */
-            0,              /* was_sq_ass_slice */
-            0,              /* sq_contains */
-            0,              /* sq_inplace_concat */
-            0,              /* sq_inplace_repeat */
-        },
-        {
-            0,              /* bf_getbuffer */
-            0,              /* bf_releasebuffer */
-        },
-        0,                  /* ht_name */
-        0,                  /* ht_slots */
-        0,                  /* ht_qualname */
-        0,                  /* ht_cached_keys */
-#if PY_VERSION_HEX >= 0x03090000
-        0,                  /* ht_module */
-#endif
-#if !defined(STACKLESS)
-    },
-#endif
-    0,                      /* wt_user_type */
-    0,                      /* wt_dict_complete */
-    0,                      /* wt_unused */
-    0,                      /* wt_td */
-    0,                      /* wt_iextend */
-    0,                      /* wt_new_user_type_handler */
-    0,                      /* wt_user_data */
+static PyMemberDef sipSimpleWrapper_members[] = {
+    {"__dictoffset__", Py_T_PYSSIZET, offsetof(sipSimpleWrapper, dict),
+            Py_READONLY, NULL},
+    {"__weaklistoffset__", Py_T_PYSSIZET,
+            offsetof(sipSimpleWrapper, weakreflist), Py_READONLY, NULL},
+    {NULL, 0, 0, 0, NULL}
+};
+
+
+/*
+ * The type specification.  Note that the generated sub-types pretend to be a
+ * mapping object and a sequence object at the same time.  Python will choose
+ * one over another, depending on the context, but we implement as much as we
+ * can and don't make assumptions about which Python will choose.
+ */
+static PyType_Slot sipSimpleWrapper_Slots[] = {
+    {Py_tp_dealloc, sipSimpleWrapper_dealloc},
+    {Py_tp_traverse, sipSimpleWrapper_traverse},
+    {Py_tp_clear, sipSimpleWrapper_clear},
+    {Py_tp_getset, sipSimpleWrapper_getset},
+    {Py_tp_members, sipSimpleWrapper_members},
+    {Py_tp_init, sipSimpleWrapper_init},
+    {Py_tp_new, sipSimpleWrapper_new},
+    {0, NULL}
+};
+
+static PyType_Spec sipSimpleWrapper_Spec = {
+    "sip.simplewrapper",
+    sizeof (sipSimpleWrapper),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
+    sipSimpleWrapper_Slots
 };
 
 
@@ -11059,6 +10795,8 @@ static void sipWrapper_dealloc(sipWrapper *self)
     /* Save the current exception, if any. */
     PyErr_Fetch(&error_type, &error_value, &error_traceback);
 
+    begin_dealloc((sipSimpleWrapper *)self);
+
     /*
      * We can't simply call the super-type because things have to be done in a
      * certain order.  The first thing is to get rid of the wrapped instance.
@@ -11068,7 +10806,7 @@ static void sipWrapper_dealloc(sipWrapper *self)
     sipWrapper_clear(self);
 
     /* Skip the super-type's dealloc. */
-    PyBaseObject_Type.tp_dealloc((PyObject *)self);
+    free_instance((PyObject *)self);
 
     /* Restore the saved exception. */
     PyErr_Restore(error_type, error_value, error_traceback);
@@ -11131,11 +10869,30 @@ static int sipWrapper_traverse(sipWrapper *self, visitproc visit, void *arg)
 
 
 /*
+ * The type specification.
+ */
+static PyType_Slot sipWrapper_Slots[] = {
+    {Py_tp_dealloc, sipWrapper_dealloc},
+    {Py_tp_traverse, sipWrapper_traverse},
+    {Py_tp_clear, sipWrapper_clear},
+    {0, NULL}
+};
+
+static PyType_Spec sipWrapper_Spec = {
+    "sip.wrapper",
+    sizeof (sipWrapper),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
+    sipWrapper_Slots
+};
+
+
+/*
  * Add the slots for a class type and all its super-types.
  */
 static void addClassSlots(sipWrapperType *wt, const sipClassTypeDef *ctd)
 {
-    PyHeapTypeObject *heap_to = &wt->super;
+    PyHeapTypeObject *heap_to = (PyHeapTypeObject *)wt;
     PyBufferProcs *bp = &heap_to->as_buffer;
 
     /* Add the buffer interface. */
@@ -11407,7 +11164,7 @@ static void addTypeSlots(PyHeapTypeObject *heap_to, sipPySlotDef *slots)
 static void forgetObject(sipSimpleWrapper *sw)
 {
     sipEventHandler *eh;
-    const sipClassTypeDef *ctd = (const sipClassTypeDef *)((sipWrapperType *)Py_TYPE(sw))->wt_td;
+    const sipClassTypeDef *ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE(sw));
 
     /* Invoke any event handlers. */
     for (eh = event_handlers[sipEventCollectingWrapper]; eh != NULL; eh = eh->next)
@@ -12224,7 +11981,7 @@ static void raiseNoWChar()
  */
 static PyObject *sipEnumType_alloc(PyTypeObject *self, Py_ssize_t nitems)
 {
-    sipEnumTypeObject *py_type;
+    PyObject *py_type;
     sipPySlotDef *psd;
 
     if (currentType == NULL)
@@ -12236,14 +11993,14 @@ static PyObject *sipEnumType_alloc(PyTypeObject *self, Py_ssize_t nitems)
     assert(sipTypeIsEnum(currentType));
 
     /* Call the standard super-metatype alloc. */
-    if ((py_type = (sipEnumTypeObject *)PyType_Type.tp_alloc(self, nitems)) == NULL)
+    if ((py_type = PyType_Type.tp_alloc(self, nitems)) == NULL)
         return NULL;
 
     /*
      * Set the links between the Python type object and the generated type
      * structure.  Strictly speaking this doesn't need to be done here.
      */
-    py_type->type = currentType;
+    sipGetEnumTypeData((PyTypeObject *)py_type)->type = currentType;
     currentType->td_py_type = (PyTypeObject *)py_type;
 
     /*
@@ -12251,9 +12008,9 @@ static PyObject *sipEnumType_alloc(PyTypeObject *self, Py_ssize_t nitems)
      * allocated but before PyType_Ready() is called.
      */
     if ((psd = ((sipEnumTypeDef *)currentType)->etd_pyslots) != NULL)
-        addTypeSlots(&py_type->super, psd);
+        addTypeSlots((PyHeapTypeObject *)py_type, psd);
 
-    return (PyObject *)py_type;
+    return py_type;
 }
 
 
@@ -12285,7 +12042,7 @@ static PyObject *sipEnumType_getattro(PyObject *self, PyObject *name)
     if ((name_str = PyUnicode_AsUTF8(name)) == NULL)
         return NULL;
 
-    etd = (sipEnumTypeDef *)((sipEnumTypeObject *)self)->type;
+    etd = (sipEnumTypeDef *)sipGetEnumTypeData((PyTypeObject *)self)->type;
     client = ((sipTypeDef *)etd)->td_module;
 
     /* Find the number of this enum. */
@@ -12475,9 +12232,9 @@ static PyObject *enableAutoconversion(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (PyArg_ParseTuple(args, "O!i:enableautoconversion", &sipWrapperType_Type, &wt, &enable))
+    if (PyArg_ParseTuple(args, "O!i:enableautoconversion", sipWrapperType_Type, &wt, &enable))
     {
-        sipTypeDef *td = wt->wt_td;
+        sipTypeDef *td = sipWrapperTypeTD(wt);
         int was_enabled;
         PyObject *res;
 
@@ -12563,7 +12320,7 @@ static void *resolve_proxy(const sipTypeDef *td, void *proxy)
  */
 static void clear_wrapper(sipSimpleWrapper *sw)
 {
-    if (PyObject_TypeCheck((PyObject *)sw, (PyTypeObject *)&sipWrapper_Type))
+    if (PyObject_TypeCheck((PyObject *)sw, sipWrapper_Type))
         removeFromParent((sipWrapper *)sw);
 
     /*
@@ -12586,9 +12343,10 @@ static sipNewUserTypeFunc sip_api_set_new_user_type_handler(
         const sipTypeDef *td, sipNewUserTypeFunc handler)
 {
     sipWrapperType *wt = (sipWrapperType *)sipTypeAsPyTypeObject(td);
-    sipNewUserTypeFunc old_handler = wt->wt_new_user_type_handler;;
+    sipWrapperTypeData *wtd = sipGetWrapperTypeData(wt);
+    sipNewUserTypeFunc old_handler = wtd->wt_new_user_type_handler;
 
-    wt->wt_new_user_type_handler = handler;
+    wtd->wt_new_user_type_handler = handler;
 
     return old_handler;
 }
@@ -12599,7 +12357,7 @@ static sipNewUserTypeFunc sip_api_set_new_user_type_handler(
  */
 static void sip_api_set_type_user_data(sipWrapperType *wt, void *data)
 {
-    wt->wt_user_data = data;
+    sipGetWrapperTypeData(wt)->wt_user_data = data;
 }
 
 
@@ -12608,7 +12366,7 @@ static void sip_api_set_type_user_data(sipWrapperType *wt, void *data)
  */
 static void *sip_api_get_type_user_data(const sipWrapperType *wt)
 {
-    return wt->wt_user_data;
+    return sipGetWrapperTypeData(wt)->wt_user_data;
 }
 
 
@@ -12822,7 +12580,7 @@ static PyObject *sip_api_from_time(const sipTimeDef *time)
  */
 static int sip_api_is_user_type(const sipWrapperType *wt)
 {
-    return wt->wt_user_type;
+    return sipGetWrapperTypeData(wt)->wt_user_type;
 }
 
 
@@ -13336,6 +13094,123 @@ static PyObject *get_qualname(const sipTypeDef *td, PyObject *name)
 
     return PyUnicode_FromFormat("%U.%U",
             ((PyHeapTypeObject *)scope_type)->ht_qualname, name);
+}
+
+
+/*
+ * The visitor used by sip_type_dict() to capture the object referred to by a
+ * mappingproxy.
+ */
+static int capture_referent(PyObject *obj, void *arg)
+{
+    PyObject **referent_p = (PyObject **)arg;
+
+    /* A mappingproxy refers to exactly one object. */
+    if (*referent_p != NULL)
+        return 1;
+
+    *referent_p = obj;
+
+    return 0;
+}
+
+
+/*
+ * Return a borrowed reference to the dictionary of a type (ie. what tp_dict,
+ * or PyType_GetDict(), is in the full API).  The limited API only exposes it
+ * wrapped in the mappingproxy returned by type.__dict__.  The proxy's only
+ * reference is to the dictionary, which we recover through the proxy type's
+ * tp_traverse slot (just as gc.get_referents() does).  The dictionary is owned
+ * by the type.
+ */
+static PyObject *sip_type_dict(PyTypeObject *py_type)
+{
+    static PyObject *dict_str = NULL;
+    getattrofunc type_getattro;
+    traverseproc traverse;
+    PyObject *proxy, *dict;
+    int rc;
+
+    if (objectify("__dict__", &dict_str) < 0)
+        return NULL;
+
+    /* Bypass any metatype getattro (which may be loading lazy attributes). */
+    type_getattro = (getattrofunc)PyType_GetSlot(&PyType_Type,
+            Py_tp_getattro);
+
+    if ((proxy = type_getattro((PyObject *)py_type, dict_str)) == NULL)
+        return NULL;
+
+    traverse = (traverseproc)PyType_GetSlot(Py_TYPE(proxy), Py_tp_traverse);
+
+    dict = NULL;
+    rc = (traverse != NULL) ? traverse(proxy, capture_referent, &dict) : -1;
+
+    Py_DECREF(proxy);
+
+    if (rc != 0 || dict == NULL || !PyDict_CheckExact(dict))
+    {
+        PyErr_SetString(PyExc_SystemError,
+                "sip: unable to get the dictionary of a type");
+        return NULL;
+    }
+
+    return dict;
+}
+
+
+/*
+ * Set the __qualname__ of a type to that of a scope with a name appended.
+ */
+static int set_qualname(PyObject *py_type, const sipTypeDef *scope_td,
+        PyObject *name)
+{
+    static PyObject *qualname_str = NULL;
+    PyObject *qualname;
+    int rc;
+
+    if (objectify("__qualname__", &qualname_str) < 0)
+        return -1;
+
+    if ((qualname = get_qualname(scope_td, name)) == NULL)
+        return -1;
+
+    rc = type_setattro(py_type, qualname_str, qualname);
+    Py_DECREF(qualname);
+
+    return rc;
+}
+
+
+/*
+ * Set an attribute of a type using type.__setattr__(), ie. bypassing any
+ * metatype specific handling (such as the loading of lazy attributes).
+ */
+static int type_setattro(PyObject *py_type, PyObject *name, PyObject *value)
+{
+    setattrofunc type_setattro_slot = (setattrofunc)PyType_GetSlot(
+            &PyType_Type, Py_tp_setattro);
+
+    return type_setattro_slot(py_type, name, value);
+}
+
+
+/*
+ * Set an attribute of a type using type.__setattr__() where the name is a C
+ * string.
+ */
+static int type_setattr(PyObject *py_type, const char *name, PyObject *value)
+{
+    PyObject *name_obj;
+    int rc;
+
+    if ((name_obj = PyUnicode_FromString(name)) == NULL)
+        return -1;
+
+    rc = type_setattro(py_type, name_obj, value);
+    Py_DECREF(name_obj);
+
+    return rc;
 }
 
 

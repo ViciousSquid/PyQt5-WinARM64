@@ -385,10 +385,10 @@ static PyObject *sipArray_new(PyTypeObject *cls, PyObject *args, PyObject *kw)
     PyObject *array, *type;
     const sipClassTypeDef *ctd;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "O!n:array", kwlist, &sipWrapperType_Type, &type, &length))
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O!n:array", kwlist, sipWrapperType_Type, &type, &length))
         return NULL;
 
-    ctd = (const sipClassTypeDef *)((sipWrapperType *)type)->wt_td;
+    ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)type);
 
     /* We require the array delete helper which was added in ABI v12.11. */
     if (ctd->ctd_base.td_module->em_api_minor < 11)
