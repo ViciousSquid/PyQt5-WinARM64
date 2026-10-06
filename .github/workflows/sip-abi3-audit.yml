@@ -1,0 +1,90 @@
+name: Audit PyQt5-sip 12.15.0 for CPython limited API 3.11
+
+on:
+  push:
+    branches: [abi3-sip-12.15.0-audit]
+  workflow_dispatch:
+
+env:
+  PYQT5_SIP_VERSION: "12.15.0"
+  PYQT5_SIP_ARCHIVE: "PyQt5_sip-12.15.0.tar.gz"
+  PYQT5_SIP_SHA256: "d23fdfcf363b5cedd9d39f8a9c5710e7d52804f5b08a58e91c638b36eafcb702"
+  SIP_VERSION: "6.8.6"
+  PY_LIMITED_API: "0x030B0000"
+
+jobs:
+  audit:
+    name: Compile SIP runtime with Py_LIMITED_API=0x030B0000
+    runs-on: windows-11-vs2026-arm
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Check native ARM64 runner
+        shell: pwsh
+        run: |
+          $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($arch -ne "Arm64" -or $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+            throw "Expected native Windows ARM64 runner: $arch / $env:PROCESSOR_ARCHITECTURE"
+          }
+
+      - name: Set up CPython 3.11 ARM64
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          architecture: arm64
+
+      - name: Verify CPython 3.11 ARM64
+        shell: pwsh
+        run: |
+          python -c "import platform,sys; print(platform.machine()); print(sys.version)"
+          if ((python -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python is not ARM64" }
+          if ((python -c "import sys; print(sys.version_info[:2] == (3,11))") -ne "True") { throw "Python is not 3.11" }
+
+      - name: Install exact SIP build tool
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "sip==$env:SIP_VERSION"
+          $v = python -m pip show sip | Select-String "^Version:" | ForEach-Object { $_.ToString().Split(":",2)[1].Trim() }
+          if ($v -ne $env:SIP_VERSION) { throw "Unexpected SIP build tool version: $v" }
+
+      - name: Download exact PyQt5-sip 12.15.0 source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://files.pythonhosted.org/packages/1b/15/78318d50f10062c428e97e7ce387e772616a4673c356018b905f247a6a85/$env:PYQT5_SIP_ARCHIVE" -OutFile $env:PYQT5_SIP_ARCHIVE
+          $actual = (Get-FileHash $env:PYQT5_SIP_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:PYQT5_SIP_SHA256) {
+            throw "SHA-256 mismatch: expected $env:PYQT5_SIP_SHA256, got $actual"
+          }
+
+      - name: Compile exact source with limited API
+        id: compile
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CFLAGS: /DPy_LIMITED_API=0x030B0000
+          CPPFLAGS: /DPy_LIMITED_API=0x030B0000
+        run: |
+          New-Item -ItemType Directory -Force -Path audit | Out-Null
+          python -m pip wheel --no-deps --no-build-isolation $env:PYQT5_SIP_ARCHIVE --wheel-dir audit 2>&1 | Tee-Object audit/build.log
+          "BUILD_EXIT=$LASTEXITCODE" | Out-File -Encoding utf8 audit/result.txt
+
+      - name: Upload compile evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: sip-12.15.0-abi3-build-evidence
+          path: audit
+          if-no-files-found: error
+
+      - name: Fail on compile failure
+        if: steps.compile.outcome != 'success'
+        shell: pwsh
+        run: |
+          throw "PyQt5-sip 12.15.0 did not compile under Py_LIMITED_API=0x030B0000. See build.log artifact."
+
+      - name: Inspect resulting wheel
+        shell: pwsh
+        run: |
+          Get-ChildItem audit
