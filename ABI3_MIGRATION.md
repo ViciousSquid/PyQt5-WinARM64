@@ -624,5 +624,50 @@ instances.  Not observable from Python.  `td_py_type` is reset on a
   `TestBuiltinMethodSlots` (D6 via connect/emit/disconnect of a builtin
   method), `TestTypeDictLifetime`, `TestFrames` (`Q_CLASSINFO` uses
   `sipGetFrame()`), datetime details.
-* Not yet run: CPython 3.14 (no interpreter in this container yet) and the
-  Windows ARM64 build (CI).
+* Not yet run at this step: CPython 3.14 and the Windows ARM64 build (CI)
+  – see step 8.
+
+### Step 8 – header independence and the 3.12/3.13/3.14 runtime matrix
+
+Files: `qtlib.c`, `sip_array.c`, `voidptr.c`.
+
+* Finding: the vendored source selected APIs with `#if PY_VERSION_HEX >=
+  0x030d0000`, i.e. by the version of the *headers*.  In an abi3 build only
+  the `Py_LIMITED_API` floor matters, and building with 3.14 headers
+  selected `PyWeakref_GetRef()` (limited API only from 3.13), which the
+  census rightly rejected.  All `PY_VERSION_HEX` conditionals are gone:
+  * `qtlib.c` (`sip_api_invoke_slot_ex`): the weak reference to a slot's
+    receiver is dereferenced with `PyObject_CallNoArgs(weakref)` – the
+    documented equivalent, Stable ABI since 3.9 – instead of choosing
+    between `PyWeakref_GetRef()` (3.13+) and `PyWeakref_GetObject()`
+    (deprecated in 3.13).  Same result: a new reference to the referent or
+    to None.
+  * `kwlist` arrays are plain `static char *kwlist[]`, which suits both the
+    3.12 (`char **`) and 3.13+ (`char * const *`) prototypes.
+* Finding: header version also changes *which* Stable-ABI symbols are
+  imported.  With `PY_SSIZE_T_CLEAN`, the 3.12 headers bind
+  `PyArg_ParseTuple`, `PyArg_ParseTupleAndKeywords`, `Py_BuildValue` and
+  `PyObject_CallFunction` to their `_SizeT` entry points; 3.13+ headers bind
+  the plain names, which on a 3.12 interpreter do not assume `Py_ssize_t`
+  for `#` formats.  sip uses no `#` formats, so both builds behave
+  identically (the 3.14-header build also passes all tests on 3.12), but
+  **the release binary must be compiled with the 3.12 (floor) headers** –
+  that is the build rule for CI.
+* CPython 3.14.8 (python-build-standalone via `uv`) added to the local
+  matrix.  PyQt5-sip 12.15.0 has no cp314 wheel, so the 3.14 baseline is
+  the pristine vendored source (commit `18247b9`) built with
+  `build_dev.py full` against 3.14.
+
+Results (build: `build_dev.py abi3` with the 3.12 headers; sha256
+`2d3fead1…b68dca5`, Linux x86_64 GCC, informational):
+
+| Interpreter | official/pristine 12.15.0 | converted `sip.abi3.so` | `--gc-stress` |
+| --- | --- | --- | --- |
+| CPython 3.12.3 | 74/74 OK (PyPI wheel) | 74/74 OK | OK |
+| CPython 3.13.16 | 74/74 OK (PyPI wheel) | 74/74 OK | OK |
+| CPython 3.14.8 | 74/74 OK (pristine source, full API) | 74/74 OK | OK |
+
+**One binary, three interpreter versions.**  ABI audit: the 3.12-header
+and 3.14-header builds each import 179 `Py*` symbols, all in the 3.12
+Stable ABI manifest, none added after 3.12; they differ only in the
+`_SizeT` entry points listed above.

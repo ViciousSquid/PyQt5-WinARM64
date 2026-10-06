@@ -356,11 +356,8 @@ static PyObject *sipArray_repr(PyObject *self)
  */
 static PyObject *sipArray_new(PyTypeObject *cls, PyObject *args, PyObject *kw)
 {
-#if PY_VERSION_HEX >= 0x030d0000
-    static char * const kwlist[] = {"", "", NULL};
-#else
+    /* This suits the Python v3.12 and later prototypes. */
     static char *kwlist[] = {"", "", NULL};
-#endif
 
     Py_ssize_t length;
     PyObject *array, *type;

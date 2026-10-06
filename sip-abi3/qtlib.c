@@ -130,21 +130,14 @@ PyObject *sip_api_invoke_slot_ex(const sipSlot *slot, PyObject *sigargs,
     }
     else
     {
-#if PY_VERSION_HEX >= 0x030d0000
-        if (PyWeakref_GetRef(slot->weakSlot, &sref) < 0)
+        /*
+         * Get a strong reference to the referent (or None if it has gone).
+         * PyWeakref_GetRef() is only part of the limited API from Python v3.13
+         * and PyWeakref_GetObject() is deprecated, so call the weak reference
+         * which is the documented equivalent.
+         */
+        if ((sref = PyObject_CallNoArgs(slot->weakSlot)) == NULL)
             return NULL;
-
-        if (sref == NULL)
-        {
-            sref = Py_None;
-            Py_INCREF(sref);
-        }
-#else
-        if ((sref = PyWeakref_GetObject(slot->weakSlot)) == NULL)
-            return NULL;
-
-        Py_INCREF(sref);
-#endif
     }
 
     if (sref == Py_None)

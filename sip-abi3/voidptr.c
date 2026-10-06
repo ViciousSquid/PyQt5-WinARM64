@@ -62,11 +62,8 @@ static PyObject *sipVoidPtr_ascapsule(sipVoidPtrObject *v, PyObject *arg)
 static PyObject *sipVoidPtr_asarray(sipVoidPtrObject *v, PyObject *args,
         PyObject *kw)
 {
-#if PY_VERSION_HEX >= 0x030d0000
-    static char * const kwlist[] = {"size", NULL};
-#else
+    /* This suits the Python v3.12 and later prototypes. */
     static char *kwlist[] = {"size", NULL};
-#endif
 
     Py_ssize_t size = -1;
 
@@ -87,11 +84,8 @@ static PyObject *sipVoidPtr_asarray(sipVoidPtrObject *v, PyObject *args,
 static PyObject *sipVoidPtr_asstring(sipVoidPtrObject *v, PyObject *args,
         PyObject *kw)
 {
-#if PY_VERSION_HEX >= 0x030d0000
-    static char * const kwlist[] = {"size", NULL};
-#else
+    /* This suits the Python v3.12 and later prototypes. */
     static char *kwlist[] = {"size", NULL};
-#endif
 
     Py_ssize_t size = -1;
 
@@ -363,11 +357,8 @@ static int sipVoidPtr_getbuffer(PyObject *self, Py_buffer *buf, int flags)
 static PyObject *sipVoidPtr_new(PyTypeObject *subtype, PyObject *args,
         PyObject *kw)
 {
-#if PY_VERSION_HEX >= 0x030d0000
-    static char * const kwlist[] = {"address", "size", "writeable", NULL};
-#else
+    /* This suits the Python v3.12 and later prototypes. */
     static char *kwlist[] = {"address", "size", "writeable", NULL};
-#endif
 
     struct vp_values vp_conversion;
     Py_ssize_t size = -1;
