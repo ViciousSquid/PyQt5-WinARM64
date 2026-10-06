@@ -247,6 +247,33 @@ The lazy-attribute loader keeps writing into that real dict followed by
 `sipRegisterAttributeGetter()` callbacks (PyQt5 uses one to inject signals)
 are handed the same dict and write into it with `PyDict_SetItem()`.
 
+### D6 – `sipGetCFunction()` ABI3 representation (decided; details in step 7)
+
+Stable-ABI `PyCFunction_*` accessors; SIP's observable `PyMethodDef`
+(`ml_name`, `ml_meth`, `ml_flags`, `ml_doc`) is reconstructed into SIP-owned,
+interpreter-lifetime storage; `PyCFunctionObject` is never inspected.
+
+### D7 – Unicode ABI boundary (NOT settled; details in step 7)
+
+SIP ABI3 must not expose or consume PEP 393 storage pointers.
+Construction (`sipUnicodeNew`/`sipUnicodeWrite`): viable candidate,
+requiring seeded UTF-32 representation tests.  `sipUnicodeData`:
+unresolved ABI-contract change; requires a complete call-site/lifetime
+audit before acceptance.
+
+### D8 – SIP implementation types are immutable with canonical names (decided; step 7)
+
+`Py_TPFLAGS_IMMUTABLETYPE` in each SIP implementation type's
+`PyType_Spec.flags` (never on generated classes); each keeps the original
+static type's `tp_name` as its `PyType_Spec.name`, held as SIP-owned
+metadata.
+
+### D9 – Release builds use the floor headers (decided; step 8)
+
+The source has no header-version conditionals, but the abi3 binary is
+built with the CPython 3.12 headers (which bind the `_SizeT` argument
+parsing entry points).
+
 ## 5. Log
 
 ### Step 1 – vendor pristine source (`18247b9`)
