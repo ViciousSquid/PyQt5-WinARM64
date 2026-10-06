@@ -243,3 +243,15 @@ Exact sdist contents in `sip-abi3/`.
 * Results:
   * official PyQt5-sip 12.15.0 binary, CPython 3.12.3 and 3.13.16: **OK (50/50 before the binary-identity test was added)**
   * pristine vendored source built with `build_dev.py full` on 3.12, via harness: **OK (51/51)**
+
+### Step 3 – ABI3 build configuration
+
+`sip-abi3/setup.py`: the extension is built with
+`define_macros=[('Py_LIMITED_API', '0x030C0000')]` and
+`py_limited_api=True`; `python_requires='>=3.12'`;
+`bdist_wheel.py_limited_api = 'cp312'` so the wheel is tagged
+`cp312-abi3-<platform>`.  The 3.12 floor is structural (D1, D3 need
+`PyType_FromMetaclass()`, `PyObject_GetTypeData()` and negative
+`basicsize`).  Until the census reaches zero this configuration does not
+compile; intermediate steps are compiled and tested with
+`build_dev.py full` (same sources, full API) while the census is tracked.
