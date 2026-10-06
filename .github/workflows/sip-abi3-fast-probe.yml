@@ -24,7 +24,7 @@ jobs:
         run: |
           python -c "import platform,sys; print(platform.machine()); print(sys.version)"
           if ((python -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python is not ARM64" }
-          python -m pip install --upgrade pip wheel
+          python -m pip install --upgrade pip setuptools wheel
       - name: Download exact SIP 12.15.0 source
         shell: pwsh
         run: |
