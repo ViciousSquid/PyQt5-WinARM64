@@ -698,3 +698,99 @@ Results (build: `build_dev.py abi3` with the 3.12 headers; sha256
 and 3.14-header builds each import 179 `Py*` symbols, all in the 3.12
 Stable ABI manifest, none added after 3.12; they differ only in the
 `_SizeT` entry points listed above.
+
+### Step 9 – Windows ARM64 (first build/validation target)
+
+Workflow: `.github/workflows/sip-abi3-cp312.yml` (new; triggers on pushes to
+this branch touching `sip-abi3/**` or itself, and `workflow_dispatch`).  No
+release is created or modified.
+
+* **build** (`windows-11-arm`, CPython 3.12 ARM64 = floor headers, MSVC):
+  `pip wheel --no-build-isolation ./sip-abi3` →
+  `pyqt5_sip-12.15.0-cp312-abi3-win_arm64.whl` (setuptools normalises the
+  name to lower case); `tools/check_wheel.py` verifies the tag
+  `cp312-abi3-win_arm64` and that the only extension is `PyQt5/sip.pyd`;
+  `dumpbin /dependents` verifies `sip.pyd` links `python3.dll` and no
+  `python3X.dll`.  **Passed** (runs 37444357588, 37444658445, 37445031130).
+* **test** (matrix 3.12/3.13/3.14 ARM64, `windows-11-vs2026-arm`): the
+  v5.15.11 PyQt5 release wheel (SHA-256 pinned) and the abi3 sip wheel are
+  extracted into a test root on `PYTHONPATH`; the Qt 5.15.19 ARM64 runtime
+  is restored from `qt-arm64.yml`'s Actions cache (same key/path/image,
+  restore only); `PyQt5.sip.__file__` is asserted to be the tested
+  `sip.pyd`; then the 74 runtime tests and the `--gc-stress` run.
+* **same-binary**: asserts the three jobs loaded a `sip.pyd` with one
+  SHA-256.
+
+Results of run 37445031130 (commit `a395318`), all with the same
+`sip.pyd` (SHA-256 `4b875660…60aa85` in run 37444658445; the build is
+repeated per run):
+
+| CPython (Windows ARM64) | runtime tests | `--gc-stress` |
+| --- | --- | --- |
+| 3.13 | 74/74 OK | OK |
+| 3.14 | 74/74 OK | OK |
+| 3.12.10 | 73/74 – `test_pickle_and_copy` fails, see finding 3 | not run (fixed in the workflow for the next run) |
+
+Findings about the existing v5.15.11 release artefacts (not modified, for
+the owner):
+
+1. The PyQt5 release wheel's metadata directory is
+   `pyqt5_winarm64-info.dist-info`; current pip's importlib backend parses
+   the version as `'info'` and aborts (`InvalidVersion`) after installing.
+   The workflow therefore extracts wheels instead of installing them (as the
+   earlier audit workflows did).
+2. The PyQt5 release wheel (both the GitHub asset and the PyPI file, ~3.6 MB)
+   contains **no Qt DLLs**; its `find_qt()` looks for `Qt5Core.dll` next to
+   the interpreter, in `PyQt5\Qt5\bin` or on `PATH`.  The README says the
+   Qt runtime is bundled; the bundled wheel only exists as an artefact of
+   `pyqt5-arm64.yml` (`pyqt-bundle`).  The earlier audit runtime-proof runs
+   on this branch's base all failed, consistent with this.
+3. **The PyQt5 release wheel was compiled with CPython 3.13+ headers despite
+   its `cp38-abi3` tag.**  `QtCore.pyd` imports the plain `Py_BuildValue`,
+   `PyArg_ParseTuple[AndKeywords]` and `PyObject_CallFunction` (verified
+   with `pefile`), whereas Riverbank's Linux `QtCore.abi3.so` imports
+   `_Py_BuildValue_SizeT` etc.  On CPython 3.12 the plain entry points do
+   not treat `#` lengths as `Py_ssize_t` and raise
+   `SystemError: PY_SSIZE_T_CLEAN macro must be defined for '#' formats`.
+   PyQt5's `QByteArray` `%PickleCode` uses `Py_BuildValue("(y#)", …)`, so
+   pickling a `QByteArray` fails on 3.12 with this PyQt5 wheel *whatever
+   sip runtime is used*.  This is the D9 hazard occurring in PyQt5 rather
+   than in sip; the sip runtime passes the other 73 tests on 3.12.  The test
+   is not skipped; the 3.12 job is expected to stay red until PyQt5 is
+   rebuilt with the 3.12 headers.
+
+## 6. Current state and next steps (keep this section last and current)
+
+State at commit after step 9 (branch `claude/gifted-mayer-utcogb`):
+
+* The runtime in `sip-abi3/` compiles with `Py_LIMITED_API=0x030C0000` and
+  implicit declarations as errors (census 0), imports only 3.12 Stable-ABI
+  symbols, and one binary passes the 74 runtime tests on Linux x86_64
+  CPython 3.12/3.13/3.14 and Windows ARM64 CPython 3.13/3.14 (3.12: see
+  step 9 finding 3).
+* Settled decisions: D1–D6, D8, D9.  **Unsettled: D7** (construction:
+  candidate pending owner review of the seeded-UTF-32 evidence in
+  `TestUnicode`; `sipUnicodeData`: lifetime-contract change pending a full
+  consumer audit).
+
+Open items, in suggested order:
+
+1. Owner decision on D7 (`sipUnicodeData` lifetime; accept or redesign).
+   Audit other sip-built bindings that may call `sipUnicodeData()`
+   (QScintilla, PyQtChart, PyQtWebEngine…) for asynchronous use.
+2. To validate Windows ARM64 CPython 3.12 end to end, rebuild PyQt5 5.15.11
+   with the CPython **3.12** headers (e.g. a variant of `pyqt5-arm64.yml`
+   using the cached Qt and Python 3.12) – that also fixes finding 3 for
+   users – and add the Qt runtime to the test wheel (finding 2).
+3. Run sip's own test suite (sip 6.8.6 `test/`) against the runtime for
+   coverage beyond PyQt5 (e.g. `%Metatype`, mapped types, mixins, abstract
+   classes, `sip.array` of more types).
+4. Performance comparison with the baseline (virtual dispatch through
+   `sip_api_is_py_method_12_8`, QString conversions via
+   `PyUnicode_WriteChar`, attribute access via `PyObject_GetTypeData`).
+5. Decide how the cp312-abi3 wheel is published (distribution name,
+   relationship to the existing cp313/cp314 `PyQt5-sip-WinARM64` wheels).
+
+**Exact next step:** wait for the workflow run triggered by the
+`!cancelled()` change to record the 3.12 `--gc-stress` result, then take
+open item 1 or 2 per the owner's choice.

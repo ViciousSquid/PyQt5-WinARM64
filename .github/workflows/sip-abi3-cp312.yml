@@ -153,6 +153,7 @@ jobs:
           "SIP_EXPECTED_FILE=$pyd" >> $env:GITHUB_ENV
 
       - name: Record the loaded sip binary
+        id: record
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -167,6 +168,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Runtime tests failed on ${{ matrix.python }}" }
 
       - name: Run the runtime tests with GC stress
+        # Run even if the plain run failed so that both results are recorded.
+        if: ${{ !cancelled() && steps.record.outcome == 'success' }}
         shell: pwsh
         run: |
           python sip-abi3\tests\run_runtime_tests.py --python python --gc-stress 2>&1 | Tee-Object "tests-gc-${{ matrix.python }}.txt"
@@ -184,6 +187,8 @@ jobs:
   same-binary:
     name: Verify one binary was tested everywhere
     needs: test
+    # Check the binary identity whatever the test outcomes were.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
