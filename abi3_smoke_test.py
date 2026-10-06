@@ -25,7 +25,9 @@ widget = QWidget()
 assert widget.metaObject().className() == "QWidget"
 
 print("PYTHON", sys.version.replace("\n", " "))
+from importlib.machinery import EXTENSION_SUFFIXES
 print("MACHINE", platform.machine())
+print("EXTENSION_SUFFIXES", EXTENSION_SUFFIXES)
 print("SIP_FILE", pyd)
 print("SIP_PYD_SHA256", hashlib.sha256(pyd.read_bytes()).hexdigest())
 print("SIP_IMPORT_OK", "PyQt5.sip")
