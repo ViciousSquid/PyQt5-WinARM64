@@ -243,7 +243,7 @@ static sipAPIDef sip_api = {
     NULL,                   /* api_simplewrapper_type */
     NULL,                   /* api_wrapper_type */
     NULL,                   /* api_wrappertype_type */
-    &sipVoidPtr_Type,
+    NULL,                   /* api_voidptr_type */
 
     sip_api_bad_catcher_result,
     sip_api_bad_length_for_slice,
@@ -887,20 +887,22 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
     sip_api.api_wrapper_type = sipWrapper_Type;
     sip_api.api_wrappertype_type = sipWrapperType_Type;
 
-    if (PyType_Ready(&sipMethodDescr_Type) < 0)
+    if ((sipMethodDescr_Type = (PyTypeObject *)PyType_FromSpec(&sipMethodDescr_Spec)) == NULL)
         return NULL;
 
-    if (PyType_Ready(&sipVariableDescr_Type) < 0)
+    if ((sipVariableDescr_Type = (PyTypeObject *)PyType_FromSpec(&sipVariableDescr_Spec)) == NULL)
         return NULL;
 
     if ((sipEnumType_Type = (PyTypeObject *)PyType_FromSpecWithBases(&sipEnumType_Spec, (PyObject *)&PyType_Type)) == NULL)
         return NULL;
 
-    if (PyType_Ready(&sipVoidPtr_Type) < 0)
+    if ((sipVoidPtr_Type = (PyTypeObject *)PyType_FromSpec(&sipVoidPtr_Spec)) == NULL)
         return NULL;
 
-    if (PyType_Ready(&sipArray_Type) < 0)
+    if ((sipArray_Type = (PyTypeObject *)PyType_FromSpec(&sipArray_Spec)) == NULL)
         return NULL;
+
+    sip_api.api_voidptr_type = sipVoidPtr_Type;
 
     /* Add the public types. */
     if (PyDict_SetItemString(mod_dict, "wrappertype", (PyObject *)sipWrapperType_Type) < 0)
@@ -912,10 +914,10 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
     if (PyDict_SetItemString(mod_dict, "wrapper", (PyObject *)sipWrapper_Type) < 0)
         return NULL;
 
-    if (PyDict_SetItemString(mod_dict, "voidptr", (PyObject *)&sipVoidPtr_Type) < 0)
+    if (PyDict_SetItemString(mod_dict, "voidptr", (PyObject *)sipVoidPtr_Type) < 0)
         return NULL;
 
-    if (PyDict_SetItemString(mod_dict, "array", (PyObject *)&sipArray_Type) < 0)
+    if (PyDict_SetItemString(mod_dict, "array", (PyObject *)sipArray_Type) < 0)
         return NULL;
 
     /* These will always be needed. */
@@ -8451,7 +8453,7 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
          * Check any possible reimplementation is not the wrapped C++ method or
          * a default special method implementation.
          */
-        if (cls_dict != NULL && (cls_attr = PyDict_GetItem(cls_dict, mname_obj)) != NULL && Py_TYPE(cls_attr) != &sipMethodDescr_Type && Py_TYPE(cls_attr) != &PyWrapperDescr_Type)
+        if (cls_dict != NULL && (cls_attr = PyDict_GetItem(cls_dict, mname_obj)) != NULL && Py_TYPE(cls_attr) != sipMethodDescr_Type && Py_TYPE(cls_attr) != &PyWrapperDescr_Type)
         {
             reimp = cls_attr;
             break;
@@ -10229,12 +10231,12 @@ static int sip_api_init_mixin(PyObject *self, PyObject *args, PyObject *kwds,
         if (rc > 0)
             continue;
 
-        if (PyObject_IsInstance(value, (PyObject *)&sipMethodDescr_Type))
+        if (PyObject_IsInstance(value, (PyObject *)sipMethodDescr_Type))
         {
             if ((value = sipMethodDescr_Copy(value, mixin_name)) == NULL)
                 goto gc_mixin_name;
         }
-        else if (PyObject_IsInstance(value, (PyObject *)&sipVariableDescr_Type))
+        else if (PyObject_IsInstance(value, (PyObject *)sipVariableDescr_Type))
         {
             if ((value = sipVariableDescr_Copy(value, mixin_name)) == NULL)
                 goto gc_mixin_name;
@@ -12371,7 +12373,7 @@ static PyObject *sip_api_py_type_dict(const PyTypeObject *py_type)
             "sipPyTypeDictRef() instead",
             1);
 
-    return py_type->tp_dict;
+    return sip_type_dict((PyTypeObject *)py_type);
 }
 
 
@@ -12381,13 +12383,7 @@ static PyObject *sip_api_py_type_dict(const PyTypeObject *py_type)
  */
 static PyObject *sip_api_py_type_dict_ref(PyTypeObject *py_type)
 {
-#if PY_VERSION_HEX >= 0x030c0000
-    return PyType_GetDict(py_type);
-#else
-    PyObject *ref = py_type->tp_dict;
-    Py_XINCREF(ref);
-    return ref;
-#endif
+    return Py_XNewRef(sip_type_dict(py_type));
 }
 
 
@@ -12396,7 +12392,7 @@ static PyObject *sip_api_py_type_dict_ref(PyTypeObject *py_type)
  */
 static const char *sip_api_py_type_name(const PyTypeObject *py_type)
 {
-    return py_type->tp_name;
+    return sip_type_name((PyTypeObject *)py_type);
 }
 
 
@@ -13083,6 +13079,87 @@ static PyObject *get_qualname(const sipTypeDef *td, PyObject *name)
 
     return PyUnicode_FromFormat("%U.%U",
             ((PyHeapTypeObject *)scope_type)->ht_qualname, name);
+}
+
+
+/*
+ * Return the name of a type as tp_name would provide it in the full API.  For
+ * heap types this is the UTF-8 representation of __name__, which is owned by
+ * the type (type.__new__() and the __name__ setter make tp_name point to the
+ * same data).  For static types tp_name is reconstructed from __module__ and
+ * __name__ and cached for the lifetime of the interpreter (static types are
+ * never deallocated).  Any exception that was pending on entry is preserved.
+ */
+const char *sip_type_name(PyTypeObject *py_type)
+{
+    static PyObject *static_type_names = NULL;
+    PyObject *saved_exc, *name;
+    const char *name_s = NULL;
+
+    saved_exc = PyErr_GetRaisedException();
+
+    if (PyType_GetFlags(py_type) & Py_TPFLAGS_HEAPTYPE)
+    {
+        if ((name = PyType_GetName(py_type)) != NULL)
+        {
+            name_s = PyUnicode_AsUTF8AndSize(name, NULL);
+            Py_DECREF(name);
+        }
+    }
+    else
+    {
+        if (static_type_names == NULL)
+            static_type_names = PyDict_New();
+
+        if (static_type_names != NULL)
+        {
+            name = PyDict_GetItemWithError(static_type_names,
+                    (PyObject *)py_type);
+
+            if (name == NULL && !PyErr_Occurred())
+            {
+                PyObject *short_name, *module;
+
+                short_name = PyType_GetName(py_type);
+                module = PyObject_GetAttrString((PyObject *)py_type,
+                        "__module__");
+
+                if (short_name != NULL && module != NULL)
+                {
+                    PyObject *full_name;
+
+                    /* A static type's module is the part of tp_name before the last dot. */
+                    if (PyUnicode_Check(module) && PyUnicode_CompareWithASCIIString(module, "builtins") != 0)
+                        full_name = PyUnicode_FromFormat("%U.%U", module,
+                                short_name);
+                    else
+                        full_name = Py_NewRef(short_name);
+
+                    if (full_name != NULL)
+                    {
+                        if (PyDict_SetItem(static_type_names, (PyObject *)py_type, full_name) == 0)
+                            name = full_name;
+
+                        Py_DECREF(full_name);
+                    }
+                }
+
+                Py_XDECREF(short_name);
+                Py_XDECREF(module);
+            }
+
+            if (name != NULL)
+                name_s = PyUnicode_AsUTF8AndSize(name, NULL);
+        }
+    }
+
+    /* This is only used in error messages so any error is not propagated. */
+    if (name_s == NULL)
+        name_s = "<unknown>";
+
+    PyErr_SetRaisedException(saved_exc);
+
+    return name_s;
 }
 
 

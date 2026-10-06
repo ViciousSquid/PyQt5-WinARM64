@@ -179,6 +179,12 @@ extern PyTypeObject *sipEnumType_Type;          /* sip.enumtype */
 
 
 /*
+ * Stable ABI replacements for concrete type object fields.
+ */
+const char *sip_type_name(PyTypeObject *py_type);
+
+
+/*
  * Return the type data of a type created by sip.wrappertype.
  */
 static inline sipWrapperTypeData *sipGetWrapperTypeData(
@@ -235,11 +241,13 @@ typedef struct
 /*
  * Support for the descriptors.
  */
-extern PyTypeObject sipMethodDescr_Type;
+extern PyType_Spec sipMethodDescr_Spec;
+extern PyTypeObject *sipMethodDescr_Type;
 PyObject *sipMethodDescr_New(PyMethodDef *pmd);
 PyObject *sipMethodDescr_Copy(PyObject *orig, PyObject *mixin_name);
 
-extern PyTypeObject sipVariableDescr_Type;
+extern PyType_Spec sipVariableDescr_Spec;
+extern PyTypeObject *sipVariableDescr_Type;
 PyObject *sipVariableDescr_New(sipVariableDef *vd, const sipTypeDef *td,
     const sipContainerDef *cod);
 PyObject *sipVariableDescr_Copy(PyObject *orig, PyObject *mixin_name);
@@ -258,7 +266,8 @@ int sipInitAPI(sipExportedModuleDef *em, PyObject *mod_dict);
 /*
  * Support for void pointers.
  */
-extern PyTypeObject sipVoidPtr_Type;
+extern PyType_Spec sipVoidPtr_Spec;
+extern PyTypeObject *sipVoidPtr_Type;
 void *sip_api_convert_to_void_ptr(PyObject *obj);
 PyObject *sip_api_convert_from_void_ptr(void *val);
 PyObject *sip_api_convert_from_const_void_ptr(const void *val);

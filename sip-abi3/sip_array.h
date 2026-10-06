@@ -23,7 +23,8 @@ extern "C" {
 #endif
 
 
-extern PyTypeObject sipArray_Type;
+extern PyType_Spec sipArray_Spec;
+extern PyTypeObject *sipArray_Type;
 
 PyObject *sip_api_convert_to_array(void *data, const char *format,
         Py_ssize_t len, int flags);

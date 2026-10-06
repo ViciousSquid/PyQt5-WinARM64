@@ -27,7 +27,8 @@ from PyQt5.QtCore import (QByteArray, QCoreApplication, QEvent, QLineF,
         pyqtSlot, Q_ARG, Q_ENUM, QMetaObject, QStringListModel, QModelIndex)
 from PyQt5.QtGui import QColor, QImage, QPolygon, QTransform, QMatrix4x4
 from PyQt5.QtWidgets import (QApplication, QGraphicsObject, QGraphicsItem,
-        QGraphicsRectItem, QPushButton, QStyleOptionButton, QWidget)
+        QGraphicsRectItem, QPushButton, QStyleOption, QStyleOptionButton,
+        QWidget)
 
 
 app = QApplication.instance() or QApplication([])
@@ -568,6 +569,49 @@ class TestVoidPtrAndArray(unittest.TestCase):
     def test_array(self):
         img = QImage(2, 2, QImage.Format_Indexed8)
         self.assertEqual(sip.array.__name__, "array")
+
+
+class TestHelperTypes(unittest.TestCase):
+
+    def test_descriptor_types_not_instantiable(self):
+        mdescr = type(QObject.__dict__["objectName"])
+        self.assertEqual(mdescr.__name__, "methoddescriptor")
+        self.assertEqual(mdescr.__module__, "sip")
+        with self.assertRaises(TypeError):
+            mdescr()
+        dir(QStyleOption)  # Force the lazy attributes to be loaded.
+        vdescr = type(QStyleOption.__dict__["rect"])
+        self.assertEqual(vdescr.__name__, "variabledescriptor")
+        with self.assertRaises(TypeError):
+            vdescr()
+
+    def test_voidptr_subclass_and_errors(self):
+        class VP(sip.voidptr):
+            pass
+
+        v = VP(16, 4)
+        self.assertIsInstance(v, sip.voidptr)
+        self.assertEqual(int(v), 16)
+        self.assertEqual(len(v), 4)
+        with self.assertRaises(TypeError) as cm:
+            sip.voidptr(1, 1)["x"]
+        self.assertIn("'str'", str(cm.exception))
+
+    def test_array_constructor_errors(self):
+        with self.assertRaises(TypeError):
+            sip.array(int, 2)
+        with self.assertRaises(ValueError):
+            sip.array(QPoint, -1)
+
+    def test_array_of_wrapped_type(self):
+        a = sip.array(QPoint, 3)
+        self.assertEqual(len(a), 3)
+        self.assertEqual(repr(a), "sip.array(QPoint, 3)")
+        self.assertEqual(a[1], QPoint())
+        a[1] = QPoint(5, 6)
+        self.assertEqual(a[1], QPoint(5, 6))
+        del a
+        gc.collect()
 
 
 class TestDescriptors(unittest.TestCase):

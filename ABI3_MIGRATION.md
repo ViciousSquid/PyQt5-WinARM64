@@ -6,6 +6,18 @@ into a genuine Stable-ABI extension with a Python 3.12 floor
 (`Py_LIMITED_API=0x030C0000`).  It is written so that a future session can
 resume the work from this file alone.
 
+### Scope (clarified by the repository owner during the work)
+
+This is **SIP 6.8.6 → CPython 3.12+ Stable ABI**, with **Windows ARM64 as
+the first build/validation target** – not an ARM64-specific fork.  Every
+change is a generic Stable-ABI conversion of the runtime (e.g.
+`sip_api_py_type_dict()` is fixed in the generic code, not with an
+ARM64-only implementation), so once the runtime is genuinely `cp312-abi3`
+the same source supports every architecture for which PyQt5/SIP is
+compiled.  The development loop in this file runs on Linux x86_64, which
+already exercises that architecture independence; Windows ARM64 is
+validated by the repository's `windows-11-arm` workflows.
+
 ## 0. Ground rules (from the task statement)
 
 * Produce a real ABI3 runtime, not one that merely compiles.
@@ -398,3 +410,50 @@ Rejected approaches:
   are heap types, wrapper MRO).  CPython 3.12.3: OK, `--gc-stress` OK;
   CPython 3.13.16: OK, `--gc-stress` OK; official 12.15.0 baseline: OK on
   both.
+
+### Step 6 – helper types to specs; public type dict/name accessors
+
+Files: `voidptr.c`, `sip_array.c`, `sip_array.h`, `descriptors.c`,
+`sipint.h`, `siplib.c`, tests.
+
+* `sip.voidptr`, `sip.array`, `sip.methoddescriptor`,
+  `sip.variabledescriptor`: static `PyTypeObject`s and their
+  `PyNumberMethods`/`PySequenceMethods`/`PyMappingMethods`/`PyBufferProcs`
+  tables replaced by `PyType_Spec`s (`Py_nb_bool`, `Py_nb_int`,
+  `Py_sq_length`, `Py_sq_item`, `Py_mp_*`, `Py_bf_getbuffer`, ...), created
+  in `sip_init_library()`; `sip_api.api_voidptr_type` filled in there.
+  Spec names keep `__module__ == "sip"` as before.
+* Descriptor types get `Py_TPFLAGS_DISALLOW_INSTANTIATION`: a heap type
+  without `tp_new` would inherit `object.__new__`, whereas the static
+  originals could not be instantiated (and an uninitialised descriptor would
+  crash).
+* Heap-type obligations: descriptor `tp_traverse` visits the type; their
+  deallocators and `sipArray_dealloc` free through `Py_tp_free` and
+  `Py_DECREF` the type.  `sip.voidptr` has no deallocator so
+  `subtype_dealloc()` does this for it.  Upstream `sipArray_dealloc` never
+  freed the instance at all (a leak); it now does.
+* `tp_alloc` calls go through `PyType_GetSlot(type, Py_tp_alloc)`;
+  `PyObject_NEW(T, &Type)` → `PyObject_New(T, Type)`.
+* New `sip_type_name()` (declared in `sipint.h`) replaces
+  `Py_TYPE(o)->tp_name` in error messages and implements the public
+  `sipPyTypeName()`.  Heap types: UTF-8 of `__name__` via `PyType_GetName()`
+  – for `type_new()`-created classes (and ours, step 5) `tp_name` points at
+  exactly this data, so the result is identical and owned by the type.
+  Static types: `tp_name` reconstructed as `__module__ + "." + __name__`
+  (`__name__` alone for builtins) and cached in a dict for the life of the
+  interpreter (static types are immortal), giving a stable `const char *`.
+  Any pending exception is preserved.  Known deviation: heap types created
+  by *other* extensions from specs have a dotted `tp_name`; for those the
+  short `__name__` is returned (limited API offers no way to read
+  `tp_name`; `PyType_GetFullyQualifiedName()` is 3.13+).
+* Public accessors, fixed generically (owner's instruction):
+  `sip_api_py_type_dict()` → `sip_type_dict()` (D5) keeping upstream's
+  DeprecationWarning; `sip_api_py_type_dict_ref()` →
+  `Py_XNewRef(sip_type_dict())` (upstream used `PyType_GetDict()`, which is
+  not limited API); `sip_api_py_type_name()` → `sip_type_name()`.
+* Census: **116 → 72** (descriptors.c, sip_array.c, voidptr.c now 0).
+* Tests: 62 (new `TestHelperTypes`: descriptor types non-instantiable and in
+  module `sip`, `voidptr` sub-classing and index error message, `sip.array`
+  constructor errors, `sip.array(QPoint, 3)` item get/set/repr/dealloc).
+  CPython 3.12.3 and 3.13.16: OK, `--gc-stress` OK; official baseline OK
+  on both.

@@ -45,59 +45,28 @@ typedef struct _sipMethodDescr {
 
 
 /*
- * The type data structure.
+ * The type specification.  (Like the static type it replaces it cannot be
+ * instantiated from Python.)
  */
-PyTypeObject sipMethodDescr_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    "sip.methoddescriptor", /* tp_name */
-    sizeof (sipMethodDescr),    /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    sipMethodDescr_dealloc, /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_compare */
-    sipMethodDescr_repr,    /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    0,                      /* tp_as_mapping */
-    0,                      /* tp_hash */
-    0,                      /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC,  /* tp_flags */
-    0,                      /* tp_doc */
-    sipMethodDescr_traverse,/* tp_traverse */
-    sipMethodDescr_clear,   /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    sipMethodDescr_descr_get,   /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    0,                      /* tp_alloc */
-    0,                      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-    0,                      /* tp_finalize */
-    0,                      /* tp_vectorcall */
+static PyType_Slot sipMethodDescr_Slots[] = {
+    {Py_tp_dealloc, sipMethodDescr_dealloc},
+    {Py_tp_repr, sipMethodDescr_repr},
+    {Py_tp_traverse, sipMethodDescr_traverse},
+    {Py_tp_clear, sipMethodDescr_clear},
+    {Py_tp_descr_get, sipMethodDescr_descr_get},
+    {0, NULL}
 };
+
+PyType_Spec sipMethodDescr_Spec = {
+    "sip.methoddescriptor",
+    sizeof (sipMethodDescr),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    sipMethodDescr_Slots
+};
+
+/* The type object, created from the specification by sip_init_library(). */
+PyTypeObject *sipMethodDescr_Type;
 
 
 /*
@@ -105,7 +74,7 @@ PyTypeObject sipMethodDescr_Type = {
  */
 PyObject *sipMethodDescr_New(PyMethodDef *pmd)
 {
-    PyObject *descr = PyType_GenericAlloc(&sipMethodDescr_Type, 0);
+    PyObject *descr = PyType_GenericAlloc(sipMethodDescr_Type, 0);
 
     if (descr != NULL)
     {
@@ -122,7 +91,7 @@ PyObject *sipMethodDescr_New(PyMethodDef *pmd)
  */
 PyObject *sipMethodDescr_Copy(PyObject *orig, PyObject *mixin_name)
 {
-    PyObject *descr = PyType_GenericAlloc(&sipMethodDescr_Type, 0);
+    PyObject *descr = PyType_GenericAlloc(sipMethodDescr_Type, 0);
 
     if (descr != NULL)
     {
@@ -171,6 +140,9 @@ static PyObject *sipMethodDescr_repr(PyObject *self)
  */
 static int sipMethodDescr_traverse(PyObject *self, visitproc visit, void *arg)
 {
+    /* Instances of heap types must visit their type. */
+    Py_VISIT(Py_TYPE(self));
+
     if (((sipMethodDescr *)self)->mixin_name != NULL)
     {
         int vret = visit(((sipMethodDescr *)self)->mixin_name, arg);
@@ -202,9 +174,12 @@ static int sipMethodDescr_clear(PyObject *self)
  */
 static void sipMethodDescr_dealloc(PyObject *self)
 {
+    PyTypeObject *tp = Py_TYPE(self);
+
     PyObject_GC_UnTrack(self);
     sipMethodDescr_clear(self);
-    Py_TYPE(self)->tp_free(self);
+    ((freefunc)PyType_GetSlot(tp, Py_tp_free))(self);
+    Py_DECREF(tp);
 }
 
 
@@ -246,59 +221,28 @@ typedef struct _sipVariableDescr {
 
 
 /*
- * The type data structure.
+ * The type specification.  (Like the static type it replaces it cannot be
+ * instantiated from Python.)
  */
-PyTypeObject sipVariableDescr_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    "sip.variabledescriptor",   /* tp_name */
-    sizeof (sipVariableDescr),  /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    sipVariableDescr_dealloc,   /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_compare */
-    0,                      /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    0,                      /* tp_as_mapping */
-    0,                      /* tp_hash */
-    0,                      /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC,  /* tp_flags */
-    0,                      /* tp_doc */
-    sipVariableDescr_traverse,  /* tp_traverse */
-    sipVariableDescr_clear, /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    sipVariableDescr_descr_get, /* tp_descr_get */
-    sipVariableDescr_descr_set, /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    0,                      /* tp_alloc */
-    0,                      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-    0,                      /* tp_finalize */
-    0,                      /* tp_vectorcall */
+static PyType_Slot sipVariableDescr_Slots[] = {
+    {Py_tp_dealloc, sipVariableDescr_dealloc},
+    {Py_tp_traverse, sipVariableDescr_traverse},
+    {Py_tp_clear, sipVariableDescr_clear},
+    {Py_tp_descr_get, sipVariableDescr_descr_get},
+    {Py_tp_descr_set, sipVariableDescr_descr_set},
+    {0, NULL}
 };
+
+PyType_Spec sipVariableDescr_Spec = {
+    "sip.variabledescriptor",
+    sizeof (sipVariableDescr),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    sipVariableDescr_Slots
+};
+
+/* The type object, created from the specification by sip_init_library(). */
+PyTypeObject *sipVariableDescr_Type;
 
 
 /* Forward declarations. */
@@ -312,7 +256,7 @@ static int get_instance_address(sipVariableDescr *vd, PyObject *obj,
 PyObject *sipVariableDescr_New(sipVariableDef *vd, const sipTypeDef *td,
         const sipContainerDef *cod)
 {
-    PyObject *descr = PyType_GenericAlloc(&sipVariableDescr_Type, 0);
+    PyObject *descr = PyType_GenericAlloc(sipVariableDescr_Type, 0);
 
     if (descr != NULL)
     {
@@ -331,7 +275,7 @@ PyObject *sipVariableDescr_New(sipVariableDef *vd, const sipTypeDef *td,
  */
 PyObject *sipVariableDescr_Copy(PyObject *orig, PyObject *mixin_name)
 {
-    PyObject *descr = PyType_GenericAlloc(&sipVariableDescr_Type, 0);
+    PyObject *descr = PyType_GenericAlloc(sipVariableDescr_Type, 0);
 
     if (descr != NULL)
     {
@@ -431,6 +375,9 @@ static int get_instance_address(sipVariableDescr *vd, PyObject *obj,
  */
 static int sipVariableDescr_traverse(PyObject *self, visitproc visit, void *arg)
 {
+    /* Instances of heap types must visit their type. */
+    Py_VISIT(Py_TYPE(self));
+
     if (((sipVariableDescr *)self)->mixin_name != NULL)
     {
         int vret = visit(((sipVariableDescr *)self)->mixin_name, arg);
@@ -462,7 +409,10 @@ static int sipVariableDescr_clear(PyObject *self)
  */
 static void sipVariableDescr_dealloc(PyObject *self)
 {
+    PyTypeObject *tp = Py_TYPE(self);
+
     PyObject_GC_UnTrack(self);
     sipVariableDescr_clear(self);
-    Py_TYPE(self)->tp_free(self);
+    ((freefunc)PyType_GetSlot(tp, Py_tp_free))(self);
+    Py_DECREF(tp);
 }

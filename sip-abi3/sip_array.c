@@ -119,21 +119,6 @@ static PyObject *sipArray_item(PyObject *self, Py_ssize_t idx)
 }
 
 
-/* The sequence methods data structure. */
-static PySequenceMethods sipArray_SequenceMethods = {
-    sipArray_length,        /* sq_length */
-    0,                      /* sq_concat */
-    0,                      /* sq_repeat */
-    sipArray_item,          /* sq_item */
-    0,                      /* sq_slice */
-    0,                      /* sq_ass_item */
-    0,                      /* sq_ass_slice */
-    0,                      /* sq_contains */
-    0,                      /* sq_inplace_concat */
-    0,                      /* sq_inplace_repeat */
-};
-
-
 /*
  * Implement mapping sub-script for the type.
  */
@@ -241,7 +226,7 @@ static int sipArray_ass_subscript(PyObject *self, PyObject *key,
         if ((assign = ctd->ctd_assign) == NULL)
         {
             PyErr_Format(PyExc_TypeError, "a sip.array cannot copy '%s'",
-                Py_TYPE(self)->tp_name);
+                sip_type_name(Py_TYPE(self)));
             return -1;
         }
 
@@ -258,14 +243,6 @@ static int sipArray_ass_subscript(PyObject *self, PyObject *key,
 
     return 0;
 }
-
-
-/* The mapping methods data structure. */
-static PyMappingMethods sipArray_MappingMethods = {
-    sipArray_length,        /* mp_length */
-    sipArray_subscript,     /* mp_subscript */
-    sipArray_ass_subscript, /* mp_ass_subscript */
-};
 
 
 /*
@@ -330,13 +307,6 @@ static int sipArray_getbuffer(PyObject *self, Py_buffer *view, int flags)
 }
 
 
-/* The buffer methods data structure. */
-static PyBufferProcs sipArray_BufferProcs = {
-    sipArray_getbuffer,     /* bf_getbuffer */
-    0                       /* bf_releasebuffer */
-};
-
-
 /*
  * The instance deallocation function.
  */
@@ -354,6 +324,17 @@ static void sipArray_dealloc(PyObject *self)
     else
     {
         Py_XDECREF(array->owner);
+    }
+
+    /*
+     * Release the instance and its reference to its (heap) type.  (Upstream
+     * did not free the instance at all.)
+     */
+    {
+        PyTypeObject *tp = Py_TYPE(self);
+
+        ((freefunc)PyType_GetSlot(tp, Py_tp_free))(self);
+        Py_DECREF(tp);
     }
 }
 
@@ -401,7 +382,7 @@ static PyObject *sipArray_new(PyTypeObject *cls, PyObject *args, PyObject *kw)
     if (ctd->ctd_array == NULL || ctd->ctd_sizeof == 0)
     {
         PyErr_Format(PyExc_TypeError, "a sip.array cannot be created for '%s'",
-                Py_TYPE(type)->tp_name);
+                sip_type_name(Py_TYPE(type)));
         return NULL;
     }
 
@@ -413,7 +394,7 @@ static PyObject *sipArray_new(PyTypeObject *cls, PyObject *args, PyObject *kw)
     }
 
     /* Create the instance. */
-    if ((array = cls->tp_alloc(cls, 0)) == NULL)
+    if ((array = ((allocfunc)PyType_GetSlot(cls, Py_tp_alloc))(cls, 0)) == NULL)
         return NULL;
 
     init_array((sipArrayObject *)array, ctd->ctd_array(length), &ctd->ctd_base,
@@ -423,62 +404,30 @@ static PyObject *sipArray_new(PyTypeObject *cls, PyObject *args, PyObject *kw)
 }
 
 
-/* The type data structure. */
-PyTypeObject sipArray_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    "sip.array",            /* tp_name */
-    sizeof (sipArrayObject),    /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    sipArray_dealloc,       /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_reserved */
-    sipArray_repr,          /* tp_repr */
-    0,                      /* tp_as_number */
-    &sipArray_SequenceMethods,  /* tp_as_sequence */
-    &sipArray_MappingMethods,   /* tp_as_mapping */
-    0,                      /* tp_hash */
-    0,                      /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    &sipArray_BufferProcs,  /* tp_as_buffer */
-#if defined(Py_TPFLAGS_HAVE_NEWBUFFER)
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_NEWBUFFER,   /* tp_flags */
-#else
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,   /* tp_flags */
-#endif
-    0,                      /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    0,                      /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    0,                      /* tp_alloc */
-    sipArray_new,           /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-    0,                      /* tp_finalize */
-    0,                      /* tp_vectorcall */
+/* The type specification. */
+static PyType_Slot sipArray_Slots[] = {
+    {Py_tp_dealloc, sipArray_dealloc},
+    {Py_tp_repr, sipArray_repr},
+    {Py_sq_length, sipArray_length},
+    {Py_sq_item, sipArray_item},
+    {Py_mp_length, sipArray_length},
+    {Py_mp_subscript, sipArray_subscript},
+    {Py_mp_ass_subscript, sipArray_ass_subscript},
+    {Py_bf_getbuffer, sipArray_getbuffer},
+    {Py_tp_new, sipArray_new},
+    {0, NULL}
 };
+
+PyType_Spec sipArray_Spec = {
+    "sip.array",
+    sizeof (sipArrayObject),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    sipArray_Slots
+};
+
+/* The type object, created from sipArray_Spec when the module is initialised. */
+PyTypeObject *sipArray_Type;
 
 
 /*
@@ -486,7 +435,7 @@ PyTypeObject sipArray_Type = {
  */
 int sip_array_can_convert(PyObject *obj, const sipTypeDef *td)
 {
-    if (!PyObject_TypeCheck(obj, &sipArray_Type))
+    if (!PyObject_TypeCheck(obj, sipArray_Type))
         return FALSE;
 
     return (((sipArrayObject *)obj)->td == td);
@@ -541,7 +490,7 @@ static int check_index(sipArrayObject *array, Py_ssize_t idx)
 static void bad_key(PyObject *key)
 {
     PyErr_Format(PyExc_TypeError, "cannot index a sip.array object using '%s'",
-            Py_TYPE(key)->tp_name);
+            sip_type_name(Py_TYPE(key)));
 }
 
 
@@ -644,7 +593,7 @@ static void *get_slice(sipArrayObject *array, PyObject *value, Py_ssize_t len)
 {
     sipArrayObject *other = (sipArrayObject *)value;
 
-    if (!PyObject_IsInstance(value, (PyObject *)&sipArray_Type) || array->td != other->td || strcmp(array->format, other->format) != 0)
+    if (!PyObject_IsInstance(value, (PyObject *)sipArray_Type) || array->td != other->td || strcmp(array->format, other->format) != 0)
     {
         PyErr_Format(PyExc_TypeError,
                 "can only assign another array of %s to the slice",
@@ -737,7 +686,7 @@ static PyObject *create_array(void *data, const sipTypeDef *td,
 {
     sipArrayObject *array;
 
-    if ((array = PyObject_NEW(sipArrayObject, &sipArray_Type)) == NULL)
+    if ((array = PyObject_New(sipArrayObject, sipArray_Type)) == NULL)
         return NULL;
 
     init_array(array, data, td, format, stride, len, flags, owner);

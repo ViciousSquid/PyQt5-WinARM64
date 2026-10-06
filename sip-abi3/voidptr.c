@@ -192,47 +192,6 @@ static PyObject *sipVoidPtr_int(PyObject *self)
 }
 
 
-/* The number methods data structure. */
-static PyNumberMethods sipVoidPtr_NumberMethods = {
-    0,                      /* nb_add */
-    0,                      /* nb_subtract */
-    0,                      /* nb_multiply */
-    0,                      /* nb_remainder */
-    0,                      /* nb_divmod */
-    0,                      /* nb_power */
-    0,                      /* nb_negative */
-    0,                      /* nb_positive */
-    0,                      /* nb_absolute */
-    sipVoidPtr_bool,        /* nb_bool */
-    0,                      /* nb_invert */
-    0,                      /* nb_lshift */
-    0,                      /* nb_rshift */
-    0,                      /* nb_and */
-    0,                      /* nb_xor */
-    0,                      /* nb_or */
-    sipVoidPtr_int,         /* nb_int */
-    0,                      /* nb_reserved */
-    0,                      /* nb_float */
-    0,                      /* nb_inplace_add */
-    0,                      /* nb_inplace_subtract */
-    0,                      /* nb_inplace_multiply */
-    0,                      /* nb_inplace_remainder */
-    0,                      /* nb_inplace_power */
-    0,                      /* nb_inplace_lshift */
-    0,                      /* nb_inplace_rshift */
-    0,                      /* nb_inplace_and */
-    0,                      /* nb_inplace_xor */
-    0,                      /* nb_inplace_or */
-    0,                      /* nb_floor_divide */
-    0,                      /* nb_true_divide */
-    0,                      /* nb_inplace_floor_divide */
-    0,                      /* nb_inplace_true_divide */
-    0,                      /* nb_index */
-    0,                      /* nb_matrix_multiply */
-    0,                      /* nb_inplace_matrix_multiply */
-};
-
-
 /*
  * Implement len() for the type.
  */
@@ -256,21 +215,6 @@ static PyObject *sipVoidPtr_item(PyObject *self, Py_ssize_t idx)
     return PyBytes_FromStringAndSize(
             (char *)((sipVoidPtrObject *)self)->voidptr + idx, 1);
 }
-
-
-/* The sequence methods data structure. */
-static PySequenceMethods sipVoidPtr_SequenceMethods = {
-    sipVoidPtr_length,      /* sq_length */
-    0,                      /* sq_concat */
-    0,                      /* sq_repeat */
-    sipVoidPtr_item,        /* sq_item */
-    0,                      /* sq_slice */
-    0,                      /* sq_ass_item */
-    0,                      /* sq_ass_slice */
-    0,                      /* sq_contains */
-    0,                      /* sq_inplace_concat */
-    0,                      /* sq_inplace_repeat */
-};
 
 
 /*
@@ -377,7 +321,7 @@ static int sipVoidPtr_ass_subscript(PyObject *self, PyObject *key,
     if (value_view.itemsize != 1)
     {
         PyErr_Format(PyExc_TypeError, "'%s' must have an item size of 1",
-                Py_TYPE(value_view.obj)->tp_name);
+                sip_type_name(Py_TYPE(value_view.obj)));
 
         PyBuffer_Release(&value_view);
         return -1;
@@ -397,14 +341,6 @@ static int sipVoidPtr_ass_subscript(PyObject *self, PyObject *key,
 }
 
 
-/* The mapping methods data structure. */
-static PyMappingMethods sipVoidPtr_MappingMethods = {
-    sipVoidPtr_length,      /* mp_length */
-    sipVoidPtr_subscript,   /* mp_subscript */
-    sipVoidPtr_ass_subscript,   /* mp_ass_subscript */
-};
-
-
 /*
  * The buffer implementation for Python v2.6.3 and later.
  */
@@ -419,13 +355,6 @@ static int sipVoidPtr_getbuffer(PyObject *self, Py_buffer *buf, int flags)
 
     return PyBuffer_FillInfo(buf, self, v->voidptr, v->size, !v->rw, flags);
 }
-
-
-/* The buffer methods data structure. */
-static PyBufferProcs sipVoidPtr_BufferProcs = {
-    sipVoidPtr_getbuffer,   /* bf_getbuffer */
-    0                       /* bf_releasebuffer */
-};
 
 
 /*
@@ -457,7 +386,7 @@ static PyObject *sipVoidPtr_new(PyTypeObject *subtype, PyObject *args,
         vp_conversion.rw = rw;
 
     /* Create the instance. */
-    if ((obj = subtype->tp_alloc(subtype, 0)) == NULL)
+    if ((obj = ((allocfunc)PyType_GetSlot(subtype, Py_tp_alloc))(subtype, 0)) == NULL)
         return NULL;
 
     /* Save the values. */
@@ -469,62 +398,31 @@ static PyObject *sipVoidPtr_new(PyTypeObject *subtype, PyObject *args,
 }
 
 
-/* The type data structure. */
-PyTypeObject sipVoidPtr_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    "sip.voidptr",          /* tp_name */
-    sizeof (sipVoidPtrObject),  /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    0,                      /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_reserved (Python v3), tp_compare (Python v2) */
-    0,                      /* tp_repr */
-    &sipVoidPtr_NumberMethods,  /* tp_as_number */
-    &sipVoidPtr_SequenceMethods,    /* tp_as_sequence */
-    &sipVoidPtr_MappingMethods, /* tp_as_mapping */
-    0,                      /* tp_hash */
-    0,                      /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    &sipVoidPtr_BufferProcs,    /* tp_as_buffer */
-#if defined(Py_TPFLAGS_HAVE_NEWBUFFER)
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_NEWBUFFER,   /* tp_flags */
-#else
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,   /* tp_flags */
-#endif
-    0,                      /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    sipVoidPtr_Methods,     /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    0,                      /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    0,                      /* tp_alloc */
-    sipVoidPtr_new,         /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-    0,                      /* tp_finalize */
-    0,                      /* tp_vectorcall */
+/* The type specification. */
+static PyType_Slot sipVoidPtr_Slots[] = {
+    {Py_nb_bool, sipVoidPtr_bool},
+    {Py_nb_int, sipVoidPtr_int},
+    {Py_sq_length, sipVoidPtr_length},
+    {Py_sq_item, sipVoidPtr_item},
+    {Py_mp_length, sipVoidPtr_length},
+    {Py_mp_subscript, sipVoidPtr_subscript},
+    {Py_mp_ass_subscript, sipVoidPtr_ass_subscript},
+    {Py_bf_getbuffer, sipVoidPtr_getbuffer},
+    {Py_tp_methods, sipVoidPtr_Methods},
+    {Py_tp_new, sipVoidPtr_new},
+    {0, NULL}
 };
+
+PyType_Spec sipVoidPtr_Spec = {
+    "sip.voidptr",
+    sizeof (sipVoidPtrObject),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    sipVoidPtr_Slots
+};
+
+/* The type object, created from sipVoidPtr_Spec when the module is initialised. */
+PyTypeObject *sipVoidPtr_Type;
 
 
 /*
@@ -636,7 +534,7 @@ static void bad_key(PyObject *key)
 {
     PyErr_Format(PyExc_TypeError,
             "cannot index a sip.voidptr object using '%s'",
-            Py_TYPE(key)->tp_name);
+            sip_type_name(Py_TYPE(key)));
 }
 
 
@@ -669,7 +567,7 @@ static PyObject *make_voidptr(void *voidptr, Py_ssize_t size, int rw)
         return Py_None;
     }
 
-    if ((self = PyObject_NEW(sipVoidPtrObject, &sipVoidPtr_Type)) == NULL)
+    if ((self = PyObject_New(sipVoidPtrObject, sipVoidPtr_Type)) == NULL)
         return NULL;
 
     self->voidptr = voidptr;
@@ -697,7 +595,7 @@ static int vp_convertor(PyObject *arg, struct vp_values *vp)
     {
         ptr = PyCapsule_GetPointer(arg, NULL);
     }
-    else if (PyObject_TypeCheck(arg, &sipVoidPtr_Type))
+    else if (PyObject_TypeCheck(arg, sipVoidPtr_Type))
     {
         ptr = ((sipVoidPtrObject *)arg)->voidptr;
         size = ((sipVoidPtrObject *)arg)->size;
