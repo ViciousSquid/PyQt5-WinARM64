@@ -56,10 +56,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path $sipStage | Out-Null
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\$env:PYQT5_WHEEL"), $root)
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl"), $sipStage)
-          $sipPyd = Join-Path $sipStage "PyQt5\sip.abi3-win_arm64.pyd"
+          $sipPyd = Join-Path $sipStage "PyQt5\sip.pyd"
           if (-not (Test-Path $sipPyd)) { throw "SIP ABI3 .pyd missing from SIP wheel" }
-          Copy-Item $sipPyd (Join-Path $root "PyQt5\sip.abi3-win_arm64.pyd") -Force
-          $pyd = Join-Path $root "PyQt5\sip.abi3-win_arm64.pyd"
+          Copy-Item $sipPyd (Join-Path $root "PyQt5\sip.pyd") -Force
+          $pyd = Join-Path $root "PyQt5\sip.pyd"
           Get-FileHash $sipPyd -Algorithm SHA256
           Get-FileHash $pyd -Algorithm SHA256
           Get-FileHash $pyd -Algorithm SHA256
