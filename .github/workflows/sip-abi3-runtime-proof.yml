@@ -53,7 +53,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\$env:PYQT5_WHEEL"), $root)
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl"), $root)
-          $pyd = Join-Path $root "PyQt5\sip.abi3.pyd"
+          $pyd = Join-Path $root "PyQt5\sip.abi3-win_arm64.pyd"
           if (-not (Test-Path $pyd)) { throw "SIP ABI3 .pyd missing from extracted tree" }
           Get-FileHash $pyd -Algorithm SHA256
           "PYQT_TEST_ROOT=$root" | Out-File -FilePath "$env:GITHUB_ENV" -Encoding utf8
