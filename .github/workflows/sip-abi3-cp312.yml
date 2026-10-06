@@ -105,25 +105,32 @@ jobs:
           python-version: ${{ matrix.python }}
           architecture: arm64
 
-      - name: Install the PyQt5 5.15.11 ARM64 release wheel and the abi3 sip wheel
+      - name: Assemble PyQt5 5.15.11 (release wheel) with the abi3 sip wheel
         shell: pwsh
+        # The release wheel's metadata directory is named
+        # "pyqt5_winarm64-info.dist-info", which current pip parses as version
+        # "info" and fails on, so the wheels are extracted rather than
+        # installed (as the earlier audit workflows did).
         run: |
           Invoke-WebRequest -Uri "https://github.com/ViciousSquid/PyQt5-WinARM64/releases/download/v5.15.11/$env:PYQT5_WHEEL" -OutFile $env:PYQT5_WHEEL
           $actual = (Get-FileHash $env:PYQT5_WHEEL -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $env:PYQT5_WHEEL_SHA256) { throw "PyQt5 wheel SHA mismatch: $actual" }
-          python -m pip install --no-deps $env:PYQT5_WHEEL
           $wheel = @(Get-ChildItem dist\*.whl)
           if ($wheel.Count -ne 1) { throw "Expected one sip wheel, found $($wheel.Count)" }
-          python -m pip install --no-deps --force-reinstall $wheel[0].FullName
-          if ($LASTEXITCODE -ne 0) { throw "Install failed" }
-          python -m pip list
+          $root = Join-Path $env:RUNNER_TEMP "pyqt-test-root"
+          python -c "import sys, zipfile; [zipfile.ZipFile(w).extractall(sys.argv[1]) for w in sys.argv[2:]]" $root $env:PYQT5_WHEEL $wheel[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "Extraction failed" }
+          $pyd = Join-Path $root "PyQt5\sip.pyd"
+          if (-not (Test-Path $pyd)) { throw "sip.pyd missing from the test root" }
+          "PYTHONPATH=$root" >> $env:GITHUB_ENV
+          "SIP_EXPECTED_FILE=$pyd" >> $env:GITHUB_ENV
 
       - name: Record the loaded sip binary
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -c "import hashlib, platform, sys; import PyQt5.sip as sip; print(platform.machine(), sys.version); print('SIP_FILE', sip.__file__); print('SIP_PYD_SHA256', hashlib.sha256(open(sip.__file__, 'rb').read()).hexdigest()); print('SIP_VERSION_STR', sip.SIP_VERSION_STR)" | Tee-Object "sip-${{ matrix.python }}.txt"
+          python -c "import hashlib, os, platform, sys; import PyQt5.sip as sip; print(platform.machine(), sys.version); print('SIP_FILE', sip.__file__); print('SIP_PYD_SHA256', hashlib.sha256(open(sip.__file__, 'rb').read()).hexdigest()); print('SIP_VERSION_STR', sip.SIP_VERSION_STR); assert os.path.samefile(sip.__file__, os.environ['SIP_EXPECTED_FILE'])" | Tee-Object "sip-${{ matrix.python }}.txt"
           if ($LASTEXITCODE -ne 0) { throw "Import failed" }
 
       - name: Run the runtime tests
