@@ -1,0 +1,53 @@
+name: Fast SIP 12.15.0 abi3 diagnostic probe
+
+on:
+  push:
+    branches: [abi3-sip-12.15.0-audit]
+  workflow_dispatch:
+
+env:
+  PYQT5_SIP_ARCHIVE: "PyQt5_sip-12.15.0.tar.gz"
+  PYQT5_SIP_SHA256: "d23fdfcf363b5cedd9d39f8a9c5710e7d52804f5b08a58e91c638b36eafcb702"
+
+jobs:
+  probe:
+    runs-on: windows-11-vs2026-arm
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up CPython 3.14 ARM64
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          architecture: arm64
+      - name: Verify ARM64 / install wheel
+        shell: pwsh
+        run: |
+          python -c "import platform,sys; print(platform.machine()); print(sys.version)"
+          if ((python -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python is not ARM64" }
+          python -m pip install --upgrade pip wheel
+      - name: Download exact SIP 12.15.0 source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://files.pythonhosted.org/packages/1b/15/78318d50f10062c428e97e7ce387e772616a4673c356018b905f247a6a85/$env:PYQT5_SIP_ARCHIVE" -OutFile $env:PYQT5_SIP_ARCHIVE
+          $actual = (Get-FileHash $env:PYQT5_SIP_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:PYQT5_SIP_SHA256) { throw "SHA mismatch" }
+      - name: Compile exact source with 3.11 Limited API floor
+        id: compile
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CFLAGS: /DPy_LIMITED_API=0x030B0000
+          CPPFLAGS: /DPy_LIMITED_API=0x030B0000
+        run: |
+          New-Item -ItemType Directory -Force -Path audit | Out-Null
+          python -m pip wheel --no-deps --no-build-isolation $env:PYQT5_SIP_ARCHIVE --wheel-dir audit 2>&1 | Tee-Object audit/build.log
+          "BUILD_EXIT=$LASTEXITCODE" | Out-File -Encoding utf8 audit/result.txt
+      - name: Upload diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: sip-12.15.0-abi3-fast-diagnostics
+          path: audit
+      - name: Fail if compiler failed
+        if: steps.compile.outcome != 'success'
+        shell: pwsh
+        run: throw "Expected diagnostic compile to fail or succeed; inspect artifact."
