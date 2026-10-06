@@ -1,0 +1,174 @@
+name: Validate verified SIP 12.15.0 ABI3 binary on CPython 3.11-3.14
+
+on:
+  push:
+    branches: [abi3-sip-12.15.0-audit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_RUN_ID: "37407693433"
+  SOURCE_ARTIFACT_NAME: "sip-12.15.0-abi3-build-evidence"
+  PYQT5_WHEEL: "pyqt5_winarm64-5.15.11-cp38-abi3-win_arm64.whl"
+  PYQT5_WHEEL_SHA256: "1d85a222a0b456229951ed27359cfe23136c2356e8be0750c6761c532816c2cc"
+
+jobs:
+  validate:
+    name: Repackage and test one verified SIP .pyd
+    runs-on: windows-11-arm
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download exact verified compile artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sip-12.15.0-abi3-build-evidence
+          github-token: ${{ secrets.GITHUB_TOKEN ${{
+          run-id: ${{ env.SOURCE_RUN_ID ${{
+
+      - name: Download exact PyQt5 5.15.11 ARM64 wheel
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/${{ github.repository ${{/releases/download/v5.15.11/$env:PYQT5_WHEEL" -OutFile $env:PYQT5_WHEEL
+          $actual = (Get-FileHash $env:PYQT5_WHEEL -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:PYQT5_WHEEL_SHA256) { throw "PyQt5 wheel SHA mismatch: $actual" }
+
+      - name: Repackage the exact compiled .pyd as cp311-abi3
+        shell: pwsh
+        run: |
+          python -c "import zipfile, pathlib; p='PyQt5_sip-12.15.0-cp311-cp311-win_arm64.whl'; print(zipfile.ZipFile(p).namelist())"
+          python - <<'PY'
+          from pathlib import Path
+          import base64, csv, hashlib, io, re, zipfile
+          src = Path("PyQt5_sip-12.15.0-cp311-cp311-win_arm64.whl")
+          out = Path("PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl")
+          root = Path("_sip_repack")
+          import shutil
+          shutil.rmtree(root, ignore_errors=True)
+          root.mkdir()
+          with zipfile.ZipFile(src) as z:
+              z.extractall(root)
+          pyd = next(root.glob("PyQt5/sip*.pyd"))
+          pyd.rename(root / "PyQt5/sip.abi3.pyd")
+          di = next(root.glob("*.dist-info"))
+          wheel = di / "WHEEL"
+          txt = wheel.read_text()
+          wheel.write_text(re.sub(r"^Tag:.*$", "Tag: cp311-abi3-win_arm64", txt, flags=re.M))
+          rec = di / "RECORD"
+          files = [p for p in root.rglob("*") if p.is_file() and p != rec]
+          rows = []
+          for p in files:
+              data = p.read_bytes()
+              digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+              rows.append((p.relative_to(root).as_posix(), "sha256="+digest, str(len(data))))
+          rows.append((rec.relative_to(root).as_posix(), "", ""))
+          buf = io.StringIO(newline="")
+          csv.writer(buf, lineterminator="\n").writerows(rows)
+          rec.write_text(buf.getvalue())
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              for p in files + [rec]:
+                  z.write(p, p.relative_to(root).as_posix())
+          print("wheel", out)
+          print("pyd_sha256", hashlib.sha256((root/"PyQt5/sip.abi3.pyd").read_bytes()).hexdigest())
+          PY
+          Get-FileHash .\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl -Algorithm SHA256
+          if (-not (Test-Path .\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl)) { throw "ABI3 wheel not created" }
+
+      - name: Prepare extracted PyQt5 runtime tree
+        shell: pwsh
+        run: |
+          $root = "$env:RUNNER_TEMP\PyQtTest"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\$env:PYQT5_WHEEL"), $root)
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl"), $root)
+          $pyd = Join-Path $root "PyQt5\sip.abi3.pyd"
+          if (-not (Test-Path $pyd)) { throw "SIP ABI3 .pyd missing from extracted tree" }
+          Get-FileHash $pyd -Algorithm SHA256
+          "PYQT_TEST_ROOT=$root" | Out-File -FilePath "$env:GITHUB_ENV" -Encoding utf8
+
+      - name: Install Python 3.11.9 ARM64
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\python-3.11.9-arm64.exe"
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-arm64.exe" -OutFile $installer
+          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne "58f3a4e91b63d5a680ecc77c1db4565a1e3966e8656d4c8b89200d58c1f5c4f3") { throw "Python 3.11.9 SHA mismatch" }
+          $target = "$env:RUNNER_TEMP\Python311"
+          $p = Start-Process $installer -ArgumentList "/quiet","InstallAllUsers=0","PrependPath=0","Include_launcher=0","InstallLauncherAllUsers=0","Include_pip=1","TargetDir=$target" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Python 3.11.9 installer failed: $($p.ExitCode)" }
+
+      - name: Test same .pyd under Python 3.11
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & "$env:RUNNER_TEMP\Python311\python.exe" abi3_smoke_test.py | Tee-Object result-3.11.txt
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.11 failed" }
+
+      - name: Set up Python 3.12 ARM64
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: arm64
+      - name: Test same .pyd under Python 3.12
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python abi3_smoke_test.py | Tee-Object result-3.12.txt
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.12 failed" }
+
+      - name: Set up Python 3.13 ARM64
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: arm64
+      - name: Test same .pyd under Python 3.13
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python abi3_smoke_test.py | Tee-Object result-3.13.txt
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.13 failed" }
+
+      - name: Set up Python 3.14 ARM64
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          architecture: arm64
+      - name: Test same .pyd under Python 3.14
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python abi3_smoke_test.py | Tee-Object result-3.14.txt
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.14 failed" }
+
+      - name: Verify one identical loaded .pyd
+        shell: pwsh
+        run: |
+          $hashes = @()
+          foreach ($v in "3.11","3.12","3.13","3.14") {
+            $m = Select-String -Path "result-$v.txt" -Pattern '^SIP_PYD_SHA256 (.+)$'
+            if (-not $m) { throw "No SIP hash for Python $v" }
+            $hashes += $m.Matches.Groups[1].Value
+            Write-Host "Python $v -> $($m.Matches.Groups[1].Value)"
+          }
+          if (($hashes | Select-Object -Unique).Count -ne 1) { throw "Different SIP .pyd files were loaded" }
+
+      - name: Publish ABI3 wheel and runtime evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: sip-cp311-abi3-runtime-proof
+          path: |
+            PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
+            result-3.11.txt
+            result-3.12.txt
+            result-3.13.txt
+            result-3.14.txt
