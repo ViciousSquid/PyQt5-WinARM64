@@ -33,7 +33,7 @@ jobs:
       - name: Download exact PyQt5 5.15.11 ARM64 wheel
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://github.com/${{ github.repository ${{/releases/download/v5.15.11/$env:PYQT5_WHEEL" -OutFile $env:PYQT5_WHEEL
+          Invoke-WebRequest -Uri "https://github.com/${{ github.repository }}/releases/download/v5.15.11/$env:PYQT5_WHEEL" -OutFile $env:PYQT5_WHEEL
           $actual = (Get-FileHash $env:PYQT5_WHEEL -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $env:PYQT5_WHEEL_SHA256) { throw "PyQt5 wheel SHA mismatch: $actual" }
 
