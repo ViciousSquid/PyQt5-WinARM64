@@ -20,6 +20,13 @@ permissions:
 
 env:
   PYQT5_WHEEL: pyqt5_winarm64-5.15.11-cp38-abi3-win_arm64.whl
+  # The release wheel does not contain the Qt runtime.  The Qt 5.15.19 ARM64
+  # build made by qt-arm64.yml is restored from its Actions cache (these must
+  # match the values in qt-arm64.yml).
+  QT_VERSION: "5.15.19"
+  QT_SHA256: "51e91c73abacab81e64efd01bf95794e79c0e605ad80947a024769f0dd620a32"
+  QT_CONFIGURE_REV: "process-v3"
+  WINFLEXBISON_VERSION: "2.5.25"
   PYQT5_WHEEL_SHA256: 1d85a222a0b456229951ed27359cfe23136c2356e8be0750c6761c532816c2cc
 
 jobs:
@@ -86,7 +93,8 @@ jobs:
   test:
     name: Runtime tests on CPython ${{ matrix.python }}
     needs: build
-    runs-on: windows-11-arm
+    # The same image as qt-arm64.yml so that its Qt cache can be restored.
+    runs-on: windows-11-vs2026-arm
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +106,25 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sip-cp312-abi3-win-arm64
+
+      - name: Restore the Qt 5.15.19 ARM64 runtime built by qt-arm64.yml
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\Qt\${{ env.QT_VERSION }}\arm64
+          key: qt-arm64-${{ env.QT_VERSION }}-${{ env.QT_SHA256 }}-${{ env.QT_CONFIGURE_REV }}-${{ env.WINFLEXBISON_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+          restore-keys: |
+            qt-arm64-${{ env.QT_VERSION }}-${{ env.QT_SHA256 }}-${{ env.QT_CONFIGURE_REV }}-${{ env.WINFLEXBISON_VERSION }}-${{ runner.os }}-${{ runner.arch }}-
+          fail-on-cache-miss: true
+
+      - name: Make the Qt runtime findable
+        shell: pwsh
+        run: |
+          $qt = "C:\Qt\$env:QT_VERSION\arm64"
+          if (-not (Test-Path "$qt\bin\Qt5Core.dll")) { throw "Qt5Core.dll not found in $qt\bin" }
+          if (-not (Test-Path "$qt\plugins\platforms\qoffscreen.dll")) { throw "The offscreen platform plugin is missing" }
+          # PyQt5's find_qt() searches PATH for Qt5Core.dll.
+          "$qt\bin" >> $env:GITHUB_PATH
+          "QT_PLUGIN_PATH=$qt\plugins" >> $env:GITHUB_ENV
 
       - name: Set up ARM64 CPython ${{ matrix.python }}
         uses: actions/setup-python@v6
