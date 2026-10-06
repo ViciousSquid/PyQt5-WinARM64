@@ -58,9 +58,6 @@ jobs:
         shell: pwsh
         run: |
           python -c "import zipfile; w='dist\\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl'; z=zipfile.ZipFile(w); wheel=z.read('PyQt5_sip-12.15.0.dist-info/WHEEL').decode(); print(wheel); assert 'Tag: cp311-abi3-win_arm64' in wheel"
-        shell: pwsh
-        run: |
-          python -c "import zipfile; w='dist\\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl'; z=zipfile.ZipFile(w); wheel=z.read('PyQt5_sip-12.15.0.dist-info/WHEEL').decode(); print(wheel); assert 'Tag: cp311-abi3-win_arm64' in wheel"
 
       - name: Record exact .pyd bytes
         shell: pwsh
@@ -104,8 +101,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
+          $env:PYQT_TEST_ROOT = "$env:RUNNER_TEMP\PyQtTest"
           $py = "$env:RUNNER_TEMP\Python311\python.exe"
           & $py abi3_smoke_test.py | Tee-Object result-3.11.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.11 PyQt5 test failed" }
@@ -119,8 +116,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
+          $env:PYQT_TEST_ROOT = "$env:RUNNER_TEMP\PyQtTest"
           python abi3_smoke_test.py | Tee-Object result-3.12.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.12 PyQt5 test failed" }
 
@@ -133,8 +130,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
+          $env:PYQT_TEST_ROOT = "$env:RUNNER_TEMP\PyQtTest"
           python abi3_smoke_test.py | Tee-Object result-3.13.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.13 PyQt5 test failed" }
 
@@ -147,8 +144,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
+          $env:PYQT_TEST_ROOT = "$env:RUNNER_TEMP\PyQtTest"
           python abi3_smoke_test.py | Tee-Object result-3.14.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.14 PyQt5 test failed" }
 
