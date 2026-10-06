@@ -27,10 +27,6 @@ jobs:
           if ((python -c "import sys; print(sys.version_info[:2] == (3,13))") -ne "True") { throw "Runner Python is not 3.13" }
 
 
-      - name: Install build and ABI audit tools
-        shell: pwsh
-        run: python -m pip install wheel
-
       - name: Download exact SIP 12.15.0 source
         shell: pwsh
         run: |
@@ -50,13 +46,18 @@ jobs:
           CPPFLAGS: /DPy_LIMITED_API=0x030B0000
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          python -m pip wheel --no-deps --no-build-isolation .\PyQt5_sip-12.15.0 --wheel-dir dist 2>&1 | Tee-Object build.log
+          python PyQt5_sip-12.15.0\setup.py build_ext --inplace 2>&1 | Tee-Object build.log
           if ($LASTEXITCODE -ne 0) { throw "SIP compilation failed" }
+          python PyQt5_sip-12.15.0\setup.py egg_info
+          python package_abi3_wheel.py
           $wheel = Get-ChildItem dist\*.whl | Select-Object -First 1
           if ($wheel.Name -ne "PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl") { throw "Unexpected wheel tag: $($wheel.Name)" }
           Get-FileHash $wheel.FullName -Algorithm SHA256
 
       - name: Verify ABI3 packaging metadata
+        shell: pwsh
+        run: |
+          python -c "import zipfile; w='dist\\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl'; z=zipfile.ZipFile(w); wheel=z.read('PyQt5_sip-12.15.0.dist-info/WHEEL').decode(); print(wheel); assert 'Tag: cp311-abi3-win_arm64' in wheel"
         shell: pwsh
         run: |
           python -c "import zipfile; w='dist\\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl'; z=zipfile.ZipFile(w); wheel=z.read('PyQt5_sip-12.15.0.dist-info/WHEEL').decode(); print(wheel); assert 'Tag: cp311-abi3-win_arm64' in wheel"
@@ -86,13 +87,26 @@ jobs:
           & "$target\python.exe" -c "import platform,sys; print(platform.machine()); print(sys.version)"
           if ((& "$target\python.exe" -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python 3.11.9 is not ARM64" }
 
+      - name: Extract exact PyQt5 and SIP wheels for all runtime tests
+        shell: pwsh
+        run: |
+          $root = "$env:RUNNER_TEMP\PyQtTest"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\$env:PYQT5_WHEEL"), $root)
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl"), $root)
+          $pyd = Join-Path $root "PyQt5\sip.abi3.pyd"
+          if (-not (Test-Path $pyd)) { throw "Extracted SIP ABI3 .pyd missing" }
+          Get-FileHash $pyd -Algorithm SHA256
+
       - name: Test exact wheel under Python 3.11
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
           $py = "$env:RUNNER_TEMP\Python311\python.exe"
-          & $py -m pip install --force-reinstall --no-deps .\$env:PYQT5_WHEEL .\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
           & $py abi3_smoke_test.py | Tee-Object result-3.11.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.11 PyQt5 test failed" }
 
@@ -105,8 +119,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
-          python -m pip install --force-reinstall --no-deps .\$env:PYQT5_WHEEL .\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
           python abi3_smoke_test.py | Tee-Object result-3.12.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.12 PyQt5 test failed" }
 
@@ -119,8 +133,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
-          python -m pip install --force-reinstall --no-deps .\$env:PYQT5_WHEEL .\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
           python abi3_smoke_test.py | Tee-Object result-3.13.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.13 PyQt5 test failed" }
 
@@ -133,8 +147,8 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          PYQT_TEST_ROOT: $env:RUNNER_TEMP\PyQtTest
         run: |
-          python -m pip install --force-reinstall --no-deps .\$env:PYQT5_WHEEL .\dist\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl
           python abi3_smoke_test.py | Tee-Object result-3.14.txt
           if ($LASTEXITCODE -ne 0) { throw "Python 3.14 PyQt5 test failed" }
 
