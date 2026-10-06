@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' ${{
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -18,17 +18,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sip-cp311-abi3-win-arm64
-          github-token: ${{ secrets.GITHUB_TOKEN ${{
-          run-id: ${{ github.event.workflow_run.id ${{
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
       - uses: actions/download-artifact@v4
         with:
           name: pyqt5-5.15.11-win-arm64
-          github-token: ${{ secrets.GITHUB_TOKEN ${{
-          run-id: ${{ github.event.workflow_run.id ${{
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python ${{
+          python-version: ${{ matrix.python }}
           architecture: arm64
       - name: Install exact wheels and run PyQt5 smoke test
         shell: pwsh
@@ -44,7 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "PyQt5 smoke test failed" }
       - uses: actions/upload-artifact@v4
         with:
-          name: sip-runtime-test-${{ matrix.python ${{
+          name: sip-runtime-test-${{ matrix.python }}
           path: result.txt
 
   verify:
@@ -55,8 +55,8 @@ jobs:
         with:
           pattern: sip-runtime-test-*
           merge-multiple: true
-          github-token: ${{ secrets.GITHUB_TOKEN ${{
-          run-id: ${{ github.event.workflow_run.id ${{
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
       - name: Compare loaded .pyd hashes
         shell: pwsh
         run: |
