@@ -31,7 +31,6 @@
  * (see sipWrapperTypeData).
  */
 
-static PyObject *sipWrapperType_alloc(PyTypeObject *self, Py_ssize_t nitems);
 static PyObject *sipWrapperType_getattro(PyObject *self, PyObject *name);
 static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
         PyObject *kwds);
@@ -42,7 +41,6 @@ static PyType_Slot sipWrapperType_Slots[] = {
     {Py_tp_getattro, sipWrapperType_getattro},
     {Py_tp_setattro, sipWrapperType_setattro},
     {Py_tp_init, sipWrapperType_init},
-    {Py_tp_alloc, sipWrapperType_alloc},
     {0, NULL}
 };
 
@@ -446,6 +444,13 @@ static sipAPIDef sip_api = {
 
 
 /*
+ * The number of PyType_Slot ids (ie. one more than the largest id) that may be
+ * used when creating a generated type.
+ */
+#define SIP_NR_SLOT_IDS         (Py_am_send + 1)
+
+
+/*
  * These are the format flags supported by argument parsers.
  */
 #define FMT_AP_DEREF            0x01    /* The pointer will be dereferenced. */
@@ -542,7 +547,7 @@ typedef struct _sipEventHandler {
  * The structures to support a Python type to hold a named enum.
  *****************************************************************************/
 
-static PyObject *sipEnumType_alloc(PyTypeObject *self, Py_ssize_t nitems);
+static int sipEnumType_init(PyObject *self, PyObject *args, PyObject *kwds);
 static PyObject *sipEnumType_getattro(PyObject *self, PyObject *name);
 
 
@@ -553,7 +558,7 @@ static PyObject *sipEnumType_getattro(PyObject *self, PyObject *name);
  */
 static PyType_Slot sipEnumType_Slots[] = {
     {Py_tp_getattro, sipEnumType_getattro},
-    {Py_tp_alloc, sipEnumType_alloc},
+    {Py_tp_init, sipEnumType_init},
     {0, NULL}
 };
 
@@ -588,7 +593,6 @@ static sipObjectMap cppPyMap;           /* The C/C++ to Python map. */
 static sipExportedModuleDef *moduleList = NULL; /* List of registered modules. */
 static unsigned traceMask = 0;          /* The current trace mask. */
 
-static sipTypeDef *currentType = NULL;  /* The type being created. */
 static PyObject **unused_backdoor = NULL;   /* For passing dict of unused arguments. */
 
 static PyObject *init_name = NULL;      /* '__init__'. */
@@ -604,8 +608,14 @@ static PyInterpreterState *sipInterpreter = NULL;   /* The interpreter. */
 static int destroy_on_exit = TRUE;      /* Destroy owned objects on exit. */
 static sipEventHandler *event_handlers[sipEventNrEvents];   /* The event handler lists. */
 
-static void addClassSlots(sipWrapperType *wt, const sipClassTypeDef *ctd);
-static void addTypeSlots(PyHeapTypeObject *heap_to, sipPySlotDef *slots);
+static void set_py_slots(void **slot_funcs, sipPySlotDef *psd);
+static int sipSimpleWrapper_getbuffer(sipSimpleWrapper *self, Py_buffer *buf,
+        int flags);
+static void sipSimpleWrapper_releasebuffer(sipSimpleWrapper *self,
+        Py_buffer *buf);
+static PyObject *create_type(PyTypeObject *metatype,
+        sipExportedModuleDef *client, PyObject *name, PyObject *bases,
+        void **slot_funcs);
 static void *findSlot(PyObject *self, sipPySlotType st);
 static void *findSlotInClass(const sipClassTypeDef *psd, sipPySlotType st);
 static void *findSlotInSlotList(sipPySlotDef *psd, sipPySlotType st);
@@ -646,7 +656,8 @@ static PyObject *getScopeDict(sipTypeDef *td, PyObject *mod_dict,
         sipExportedModuleDef *client);
 static PyObject *createContainerType(sipContainerDef *cod, sipTypeDef *td,
         PyObject *bases, PyObject *metatype, PyObject *mod_dict,
-        PyObject *type_dict, sipExportedModuleDef *client);
+        PyObject *type_dict, sipExportedModuleDef *client,
+        void **slot_funcs);
 static int createClassType(sipExportedModuleDef *client, sipClassTypeDef *ctd,
         PyObject *mod_dict);
 static int createMappedType(sipExportedModuleDef *client,
@@ -754,7 +765,6 @@ static PyObject *create_function(PyMethodDef *ml);
 static PyObject *sip_exit(PyObject *self, PyObject *args);
 static sipConvertFromFunc get_from_convertor(const sipTypeDef *td);
 static sipPyObject **autoconversion_disabled(const sipTypeDef *td);
-static void fix_slots(PyTypeObject *py_type, sipPySlotDef *psd);
 static sipFinalFunc find_finalisation(sipClassTypeDef *ctd);
 static sipNewUserTypeFunc find_new_user_type_handler(sipWrapperType *wt);
 static PyObject *next_in_mro(PyObject *self, PyObject *after);
@@ -780,8 +790,6 @@ static int set_qualname(PyObject *py_type, const sipTypeDef *scope_td,
         PyObject *name);
 static int type_setattro(PyObject *py_type, PyObject *name, PyObject *value);
 static PyObject *sip_type_dict(PyTypeObject *py_type);
-static int type_setattr(PyObject *py_type, const char *name,
-        PyObject *value);
 static int convert_to_enum(PyObject *obj, const sipTypeDef *td, int allow_int);
 static void handle_failed_int_conversion(sipParseFailure *pf, PyObject *arg);
 static void enum_expected(PyObject *obj, const sipTypeDef *td);
@@ -6069,18 +6077,22 @@ static PyObject *getScopeDict(sipTypeDef *td, PyObject *mod_dict,
             return NULL;
     }
 
-    return (sipTypeAsPyTypeObject(td))->tp_dict;
+    return sip_type_dict(sipTypeAsPyTypeObject(td));
 }
 
 
 /*
- * Create a container type and return a borrowed reference to it.
+ * Create a container type and return a borrowed reference to it.  The type is
+ * created from a type specification containing the given slots (indexed by
+ * slot id) and the type dictionary is then populated from type_dict.
  */
 static PyObject *createContainerType(sipContainerDef *cod, sipTypeDef *td,
         PyObject *bases, PyObject *metatype, PyObject *mod_dict,
-        PyObject *type_dict, sipExportedModuleDef *client)
+        PyObject *type_dict, sipExportedModuleDef *client,
+        void **slot_funcs)
 {
-    PyObject *py_type, *scope_dict, *name, *args;
+    PyObject *py_type, *scope_dict, *name, *key, *value;
+    Py_ssize_t pos;
     sipTypeDef *scope_td;
 
     /* Get the dictionary to place the type in. */
@@ -6102,18 +6114,31 @@ static PyObject *createContainerType(sipContainerDef *cod, sipTypeDef *td,
     if ((name = PyUnicode_FromString(sipPyNameOfContainer(cod, td))) == NULL)
         goto reterr;
 
-    /* Create the type by calling the metatype. */
-    if ((args = PyTuple_Pack(3, name, bases, type_dict)) == NULL)
+    /* The meta-type must provide the sip.wrappertype type data. */
+    if (!PyType_Check(metatype) || !PyType_IsSubtype((PyTypeObject *)metatype, sipWrapperType_Type))
+    {
+        PyErr_Format(PyExc_TypeError,
+                "the meta-type of %U must be sip.wrappertype or a sub-type of it",
+                name);
+        goto relname;
+    }
+
+    if ((py_type = create_type((PyTypeObject *)metatype, client, name, bases, slot_funcs)) == NULL)
         goto relname;
 
-    /* Pass the type via the back door. */
-    assert(currentType == NULL);
-    currentType = td;
-    py_type = PyObject_Call(metatype, args, NULL);
-    currentType = NULL;
+    /*
+     * Set the links between the Python type object and the generated type
+     * structure.
+     */
+    sipGetWrapperTypeData((sipWrapperType *)py_type)->wt_td = td;
+    td->td_py_type = (PyTypeObject *)py_type;
 
-    if (py_type == NULL)
-        goto relargs;
+    /* Add the initial contents of the type dictionary. */
+    pos = 0;
+
+    while (PyDict_Next(type_dict, &pos, &key, &value))
+        if (type_setattro(py_type, key, value) < 0)
+            goto reltype;
 
     /* Fix __qualname__ if there is a scope. */
     if (scope_td != NULL)
@@ -6126,7 +6151,6 @@ static PyObject *createContainerType(sipContainerDef *cod, sipTypeDef *td,
     if (PyDict_SetItem(scope_dict, name, py_type) < 0)
         goto reltype;
 
-    Py_DECREF(args);
     Py_DECREF(name);
 
     return py_type;
@@ -6134,10 +6158,8 @@ static PyObject *createContainerType(sipContainerDef *cod, sipTypeDef *td,
     /* Unwind on error. */
 
 reltype:
+    td->td_py_type = NULL;
     Py_DECREF(py_type);
-
-relargs:
-    Py_DECREF(args);
 
 relname:
     Py_DECREF(name);
@@ -6148,12 +6170,82 @@ reterr:
 
 
 /*
+ * Create a type from a type specification built from the slots (indexed by
+ * slot id) that are not NULL.
+ */
+static PyObject *create_type(PyTypeObject *metatype,
+        sipExportedModuleDef *client, PyObject *name, PyObject *bases,
+        void **slot_funcs)
+{
+    static PyObject *name_str = NULL;
+    PyType_Slot slots[SIP_NR_SLOT_IDS];
+    PyType_Spec spec;
+    PyObject *full_name, *py_type;
+    int slot_id, nr_slots;
+
+    if (objectify("__name__", &name_str) < 0)
+        return NULL;
+
+    nr_slots = 0;
+
+    for (slot_id = 1; slot_id < SIP_NR_SLOT_IDS; ++slot_id)
+    {
+        if (slot_funcs[slot_id] != NULL)
+        {
+            slots[nr_slots].slot = slot_id;
+            slots[nr_slots].pfunc = slot_funcs[slot_id];
+            ++nr_slots;
+        }
+    }
+
+    slots[nr_slots].slot = 0;
+    slots[nr_slots].pfunc = NULL;
+
+    /*
+     * The name in the specification includes the module so that __module__ is
+     * set.  type.__new__() would have set tp_name to just the name and we do
+     * the same by setting __name__ once the type has been created.
+     */
+    if ((full_name = PyUnicode_FromFormat("%U.%U", client->em_nameobj, name)) == NULL)
+        return NULL;
+
+    if ((spec.name = PyUnicode_AsUTF8AndSize(full_name, NULL)) == NULL)
+    {
+        Py_DECREF(full_name);
+        return NULL;
+    }
+
+    spec.basicsize = 0;
+    spec.itemsize = 0;
+    spec.flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
+    spec.slots = slots;
+
+    py_type = PyType_FromMetaclass(metatype, NULL, &spec, bases);
+
+    Py_DECREF(full_name);
+
+    if (py_type == NULL)
+        return NULL;
+
+    if (type_setattro(py_type, name_str, name) < 0)
+    {
+        Py_DECREF(py_type);
+        return NULL;
+    }
+
+    return py_type;
+}
+
+
+/*
  * Create a single class type object.
  */
 static int createClassType(sipExportedModuleDef *client, sipClassTypeDef *ctd,
         PyObject *mod_dict)
 {
     PyObject *bases, *metatype, *py_type, *type_dict;
+    void *slot_funcs[SIP_NR_SLOT_IDS];
+    const char *docstring;
     sipEncodedTypeDef *sup;
     int i;
 
@@ -6257,11 +6349,35 @@ static int createClassType(sipExportedModuleDef *client, sipClassTypeDef *ctd,
         }
     }
 
-    if ((py_type = createContainerType(&ctd->ctd_container, (sipTypeDef *)ctd, bases, metatype, mod_dict, type_dict, client)) == NULL)
-        goto reldict;
+    /* Collect the slots. */
+    memset(slot_funcs, 0, sizeof (slot_funcs));
 
+    /*
+     * Skip the marker that identifies the docstring as being automatically
+     * generated.
+     */
+    if ((docstring = ctd->ctd_docstring) != NULL && *docstring == AUTO_DOCSTRING)
+        ++docstring;
+
+    slot_funcs[Py_tp_doc] = (void *)docstring;
+
+    /* Add the buffer interface. */
+    if (ctd->ctd_getbuffer != NULL)
+        slot_funcs[Py_bf_getbuffer] = (void *)sipSimpleWrapper_getbuffer;
+
+    if (ctd->ctd_releasebuffer != NULL)
+        slot_funcs[Py_bf_releasebuffer] = (void *)sipSimpleWrapper_releasebuffer;
+
+    /* Add the slots for this type. */
     if (ctd->ctd_pyslots != NULL)
-        fix_slots((PyTypeObject *)py_type, ctd->ctd_pyslots);
+        set_py_slots(slot_funcs, ctd->ctd_pyslots);
+
+    /* Patch any mixin initialiser. */
+    if (ctd->ctd_init_mixin != NULL)
+        slot_funcs[Py_tp_init] = (void *)ctd->ctd_init_mixin;
+
+    if ((py_type = createContainerType(&ctd->ctd_container, (sipTypeDef *)ctd, bases, metatype, mod_dict, type_dict, client, slot_funcs)) == NULL)
+        goto reldict;
 
     /* Handle the pickle function. */
     if (ctd->ctd_pickle != NULL)
@@ -6304,6 +6420,7 @@ static int createMappedType(sipExportedModuleDef *client,
         sipMappedTypeDef *mtd, PyObject *mod_dict)
 {
     PyObject *bases, *type_dict;
+    void *slot_funcs[SIP_NR_SLOT_IDS];
 
     /* Handle the trivial case where we have already been initialised. */
     if (mtd->mtd_base.td_module != NULL)
@@ -6320,7 +6437,10 @@ static int createMappedType(sipExportedModuleDef *client,
     if ((type_dict = createTypeDict(client)) == NULL)
         goto relbases;
 
-    if (createContainerType(&mtd->mtd_container, (sipTypeDef *)mtd, bases, (PyObject *)sipWrapperType_Type, mod_dict, type_dict, client) == NULL)
+    /* A mapped type has no slots. */
+    memset(slot_funcs, 0, sizeof (slot_funcs));
+
+    if (createContainerType(&mtd->mtd_container, (sipTypeDef *)mtd, bases, (PyObject *)sipWrapperType_Type, mod_dict, type_dict, client, slot_funcs) == NULL)
         goto reldict;
 
     /* We can now release our references. */
@@ -6595,38 +6715,29 @@ static PyObject *createUnscopedEnum(sipExportedModuleDef *client,
         sipEnumTypeDef *etd, PyObject *name)
 {
     static PyObject *bases = NULL;
-    PyObject *type_dict, *args, *eto;
+    void *slot_funcs[SIP_NR_SLOT_IDS];
+    PyObject *eto;
 
     /* Create the base type tuple if it hasn't already been done. */
     if (bases == NULL)
         if ((bases = PyTuple_Pack(1, (PyObject *)&PyLong_Type)) == NULL)
             return NULL;
 
-    /* Create the type dictionary. */
-    if ((type_dict = createTypeDict(client)) == NULL)
-        return NULL;
-
-    /* Create the type by calling the metatype. */
-    args = PyTuple_Pack(3, name, bases, type_dict);
-
-    Py_DECREF(type_dict);
-
-    if (args == NULL)
-        return NULL;
-
-    /* Pass the type via the back door. */
-    assert(currentType == NULL);
-    currentType = &etd->etd_base;
-    eto = PyObject_Call((PyObject *)sipEnumType_Type, args, NULL);
-    currentType = NULL;
-
-    Py_DECREF(args);
-
-    if (eto == NULL)
-        return NULL;
+    /* Collect any slots. */
+    memset(slot_funcs, 0, sizeof (slot_funcs));
 
     if (etd->etd_pyslots != NULL)
-        fix_slots((PyTypeObject *)eto, etd->etd_pyslots);
+        set_py_slots(slot_funcs, etd->etd_pyslots);
+
+    if ((eto = create_type(sipEnumType_Type, client, name, bases, slot_funcs)) == NULL)
+        return NULL;
+
+    /*
+     * Set the links between the Python type object and the generated type
+     * structure.
+     */
+    sipGetEnumTypeData((PyTypeObject *)eto)->type = &etd->etd_base;
+    etd->etd_base.td_py_type = (PyTypeObject *)eto;
 
     /*
      * If the enum has a scope then the default __qualname__ will be incorrect.
@@ -9573,56 +9684,6 @@ static int ssizeobjargprocSlot(PyObject *self, Py_ssize_t arg1,
 
 
 /*
- * The metatype alloc slot.
- */
-static PyObject *sipWrapperType_alloc(PyTypeObject *self, Py_ssize_t nitems)
-{
-    PyObject *o;
-
-    /* Call the standard super-metatype alloc. */
-    if ((o = PyType_Type.tp_alloc(self, nitems)) == NULL)
-        return NULL;
-
-    /*
-     * Consume any extra type specific information and use it to initialise the
-     * slots.  This only happens for directly wrapped classes (and not
-     * programmer written sub-classes).  This must be done in the alloc
-     * function because it is the only place we can break out of the default
-     * new() function before PyType_Ready() is called.
-     */
-    if (currentType != NULL)
-    {
-        assert(!sipTypeIsEnum(currentType));
-
-        sipGetWrapperTypeData((sipWrapperType *)o)->wt_td = currentType;
-
-        if (sipTypeIsClass(currentType))
-        {
-            const sipClassTypeDef *ctd = (const sipClassTypeDef *)currentType;
-            const char *docstring = ctd->ctd_docstring;
-
-            /*
-             * Skip the marker that identifies the docstring as being
-             * automatically generated.
-             */
-            if (docstring != NULL && *docstring == AUTO_DOCSTRING)
-                ++docstring;
-
-            ((PyTypeObject *)o)->tp_doc = docstring;
-
-            addClassSlots((sipWrapperType *)o, ctd);
-
-            /* Patch any mixin initialiser. */
-            if (ctd->ctd_init_mixin != NULL)
-                ((PyTypeObject *)o)->tp_init = ctd->ctd_init_mixin;
-        }
-    }
-
-    return o;
-}
-
-
-/*
  * The metatype init slot.
  */
 static int sipWrapperType_init(sipWrapperType *self, PyObject *args,
@@ -10888,197 +10949,166 @@ static PyType_Spec sipWrapper_Spec = {
 
 
 /*
- * Add the slots for a class type and all its super-types.
+ * Set the slot handler (indexed by PyType_Slot id) for each slot present in a
+ * generated slot table.
  */
-static void addClassSlots(sipWrapperType *wt, const sipClassTypeDef *ctd)
+static void set_py_slots(void **slot_funcs, sipPySlotDef *slots)
 {
-    PyHeapTypeObject *heap_to = (PyHeapTypeObject *)wt;
-    PyBufferProcs *bp = &heap_to->as_buffer;
-
-    /* Add the buffer interface. */
-    if (ctd->ctd_getbuffer != NULL)
-        bp->bf_getbuffer = (getbufferproc)sipSimpleWrapper_getbuffer;
-
-    if (ctd->ctd_releasebuffer != NULL)
-        bp->bf_releasebuffer = (releasebufferproc)sipSimpleWrapper_releasebuffer;
-
-    /* Add the slots for this type. */
-    if (ctd->ctd_pyslots != NULL)
-        addTypeSlots(heap_to, ctd->ctd_pyslots);
-}
-
-
-/*
- * Add the slot handler for each slot present in the type.
- */
-static void addTypeSlots(PyHeapTypeObject *heap_to, sipPySlotDef *slots)
-{
-    PyTypeObject *to;
-    PyNumberMethods *nb;
-    PySequenceMethods *sq;
-    PyMappingMethods *mp;
-    PyAsyncMethods *am;
     void *f;
-
-    to = &heap_to->ht_type;
-    nb = &heap_to->as_number;
-    sq = &heap_to->as_sequence;
-    mp = &heap_to->as_mapping;
-    am = &heap_to->as_async;
 
     while ((f = slots->psd_func) != NULL)
         switch (slots++->psd_type)
         {
         case str_slot:
-            to->tp_str = (reprfunc)f;
+            slot_funcs[Py_tp_str] = (void *)f;
             break;
 
         case int_slot:
-            nb->nb_int = (unaryfunc)f;
+            slot_funcs[Py_nb_int] = (void *)f;
             break;
 
         case float_slot:
-            nb->nb_float = (unaryfunc)f;
+            slot_funcs[Py_nb_float] = (void *)f;
             break;
 
         case len_slot:
-            mp->mp_length = (lenfunc)f;
-            sq->sq_length = (lenfunc)f;
+            slot_funcs[Py_mp_length] = (void *)f;
+            slot_funcs[Py_sq_length] = (void *)f;
             break;
 
         case contains_slot:
-            sq->sq_contains = (objobjproc)f;
+            slot_funcs[Py_sq_contains] = (void *)f;
             break;
 
         case add_slot:
-            nb->nb_add = (binaryfunc)f;
+            slot_funcs[Py_nb_add] = (void *)f;
             break;
 
         case concat_slot:
-            sq->sq_concat = (binaryfunc)f;
+            slot_funcs[Py_sq_concat] = (void *)f;
             break;
 
         case sub_slot:
-            nb->nb_subtract = (binaryfunc)f;
+            slot_funcs[Py_nb_subtract] = (void *)f;
             break;
 
         case mul_slot:
-            nb->nb_multiply = (binaryfunc)f;
+            slot_funcs[Py_nb_multiply] = (void *)f;
             break;
 
         case repeat_slot:
-            sq->sq_repeat = (ssizeargfunc)f;
+            slot_funcs[Py_sq_repeat] = (void *)f;
             break;
 
         case div_slot:
-            nb->nb_true_divide = (binaryfunc)f;
+            slot_funcs[Py_nb_true_divide] = (void *)f;
             break;
 
         case mod_slot:
-            nb->nb_remainder = (binaryfunc)f;
+            slot_funcs[Py_nb_remainder] = (void *)f;
             break;
 
         case floordiv_slot:
-            nb->nb_floor_divide = (binaryfunc)f;
+            slot_funcs[Py_nb_floor_divide] = (void *)f;
             break;
 
         case truediv_slot:
-            nb->nb_true_divide = (binaryfunc)f;
+            slot_funcs[Py_nb_true_divide] = (void *)f;
             break;
 
         case and_slot:
-            nb->nb_and = (binaryfunc)f;
+            slot_funcs[Py_nb_and] = (void *)f;
             break;
 
         case or_slot:
-            nb->nb_or = (binaryfunc)f;
+            slot_funcs[Py_nb_or] = (void *)f;
             break;
 
         case xor_slot:
-            nb->nb_xor = (binaryfunc)f;
+            slot_funcs[Py_nb_xor] = (void *)f;
             break;
 
         case lshift_slot:
-            nb->nb_lshift = (binaryfunc)f;
+            slot_funcs[Py_nb_lshift] = (void *)f;
             break;
 
         case rshift_slot:
-            nb->nb_rshift = (binaryfunc)f;
+            slot_funcs[Py_nb_rshift] = (void *)f;
             break;
 
         case iadd_slot:
-            nb->nb_inplace_add = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_add] = (void *)f;
             break;
 
         case iconcat_slot:
-            sq->sq_inplace_concat = (binaryfunc)f;
+            slot_funcs[Py_sq_inplace_concat] = (void *)f;
             break;
 
         case isub_slot:
-            nb->nb_inplace_subtract = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_subtract] = (void *)f;
             break;
 
         case imul_slot:
-            nb->nb_inplace_multiply = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_multiply] = (void *)f;
             break;
 
         case irepeat_slot:
-            sq->sq_inplace_repeat = (ssizeargfunc)f;
+            slot_funcs[Py_sq_inplace_repeat] = (void *)f;
             break;
 
         case idiv_slot:
-            nb->nb_inplace_true_divide = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_true_divide] = (void *)f;
             break;
 
         case imod_slot:
-            nb->nb_inplace_remainder = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_remainder] = (void *)f;
             break;
 
         case ifloordiv_slot:
-            nb->nb_inplace_floor_divide = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_floor_divide] = (void *)f;
             break;
 
         case itruediv_slot:
-            nb->nb_inplace_true_divide = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_true_divide] = (void *)f;
             break;
 
         case iand_slot:
-            nb->nb_inplace_and = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_and] = (void *)f;
             break;
 
         case ior_slot:
-            nb->nb_inplace_or = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_or] = (void *)f;
             break;
 
         case ixor_slot:
-            nb->nb_inplace_xor = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_xor] = (void *)f;
             break;
 
         case ilshift_slot:
-            nb->nb_inplace_lshift = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_lshift] = (void *)f;
             break;
 
         case irshift_slot:
-            nb->nb_inplace_rshift = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_rshift] = (void *)f;
             break;
 
         case invert_slot:
-            nb->nb_invert = (unaryfunc)f;
+            slot_funcs[Py_nb_invert] = (void *)f;
             break;
 
         case call_slot:
-            to->tp_call = slot_call;
+            slot_funcs[Py_tp_call] = (void *)slot_call;
             break;
 
         case getitem_slot:
-            mp->mp_subscript = (binaryfunc)f;
-            sq->sq_item = slot_sq_item;
+            slot_funcs[Py_mp_subscript] = (void *)f;
+            slot_funcs[Py_sq_item] = (void *)slot_sq_item;
             break;
 
         case setitem_slot:
         case delitem_slot:
-            mp->mp_ass_subscript = slot_mp_ass_subscript;
-            sq->sq_ass_item = slot_sq_ass_item;
+            slot_funcs[Py_mp_ass_subscript] = (void *)slot_mp_ass_subscript;
+            slot_funcs[Py_sq_ass_item] = (void *)slot_sq_ass_item;
             break;
 
         case lt_slot:
@@ -11087,67 +11117,67 @@ static void addTypeSlots(PyHeapTypeObject *heap_to, sipPySlotDef *slots)
         case ne_slot:
         case gt_slot:
         case ge_slot:
-            to->tp_richcompare = slot_richcompare;
+            slot_funcs[Py_tp_richcompare] = (void *)slot_richcompare;
             break;
 
         case bool_slot:
-            nb->nb_bool = (inquiry)f;
+            slot_funcs[Py_nb_bool] = (void *)f;
             break;
 
         case neg_slot:
-            nb->nb_negative = (unaryfunc)f;
+            slot_funcs[Py_nb_negative] = (void *)f;
             break;
 
         case repr_slot:
-            to->tp_repr = (reprfunc)f;
+            slot_funcs[Py_tp_repr] = (void *)f;
             break;
 
         case hash_slot:
-            to->tp_hash = (hashfunc)f;
+            slot_funcs[Py_tp_hash] = (void *)f;
             break;
 
         case pos_slot:
-            nb->nb_positive = (unaryfunc)f;
+            slot_funcs[Py_nb_positive] = (void *)f;
             break;
 
         case abs_slot:
-            nb->nb_absolute = (unaryfunc)f;
+            slot_funcs[Py_nb_absolute] = (void *)f;
             break;
 
         case index_slot:
-            nb->nb_index = (unaryfunc)f;
+            slot_funcs[Py_nb_index] = (void *)f;
             break;
 
         case iter_slot:
-            to->tp_iter = (getiterfunc)f;
+            slot_funcs[Py_tp_iter] = (void *)f;
             break;
 
         case next_slot:
-            to->tp_iternext = (iternextfunc)f;
+            slot_funcs[Py_tp_iternext] = (void *)f;
             break;
 
         case setattr_slot:
-            to->tp_setattro = (setattrofunc)f;
+            slot_funcs[Py_tp_setattro] = (void *)f;
             break;
 
         case matmul_slot:
-            nb->nb_matrix_multiply = (binaryfunc)f;
+            slot_funcs[Py_nb_matrix_multiply] = (void *)f;
             break;
 
         case imatmul_slot:
-            nb->nb_inplace_matrix_multiply = (binaryfunc)f;
+            slot_funcs[Py_nb_inplace_matrix_multiply] = (void *)f;
             break;
 
         case await_slot:
-            am->am_await = (unaryfunc)f;
+            slot_funcs[Py_am_await] = (void *)f;
             break;
 
         case aiter_slot:
-            am->am_aiter = (unaryfunc)f;
+            slot_funcs[Py_am_aiter] = (void *)f;
             break;
 
         case anext_slot:
-            am->am_anext = (unaryfunc)f;
+            slot_funcs[Py_am_anext] = (void *)f;
             break;
 
         /* Suppress a compiler warning. */
@@ -11977,40 +12007,19 @@ static void raiseNoWChar()
 
 
 /*
- * The enum type alloc slot.
+ * The enum type init slot.  This is only called when sip.enumtype is called
+ * from Python, ie. when an attempt is made to sub-class an enum.  (Generated
+ * enums are created from a type specification.)
  */
-static PyObject *sipEnumType_alloc(PyTypeObject *self, Py_ssize_t nitems)
+static int sipEnumType_init(PyObject *self, PyObject *args, PyObject *kwds)
 {
-    PyObject *py_type;
-    sipPySlotDef *psd;
+    (void)self;
+    (void)args;
+    (void)kwds;
 
-    if (currentType == NULL)
-    {
-        PyErr_SetString(PyExc_TypeError, "enums cannot be sub-classed");
-        return NULL;
-    }
+    PyErr_SetString(PyExc_TypeError, "enums cannot be sub-classed");
 
-    assert(sipTypeIsEnum(currentType));
-
-    /* Call the standard super-metatype alloc. */
-    if ((py_type = PyType_Type.tp_alloc(self, nitems)) == NULL)
-        return NULL;
-
-    /*
-     * Set the links between the Python type object and the generated type
-     * structure.  Strictly speaking this doesn't need to be done here.
-     */
-    sipGetEnumTypeData((PyTypeObject *)py_type)->type = currentType;
-    currentType->td_py_type = (PyTypeObject *)py_type;
-
-    /*
-     * Initialise any slots.  This must be done here, after the type is
-     * allocated but before PyType_Ready() is called.
-     */
-    if ((psd = ((sipEnumTypeDef *)currentType)->etd_pyslots) != NULL)
-        addTypeSlots((PyHeapTypeObject *)py_type, psd);
-
-    return py_type;
+    return -1;
 }
 
 
@@ -12256,26 +12265,6 @@ static PyObject *enableAutoconversion(PyObject *self, PyObject *args)
     }
 
     return NULL;
-}
-
-
-/*
- * Python copies the nb_inplace_add slot to the sq_inplace_concat slot and vice
- * versa if either are missing.  This is a bug because they don't have the same
- * API.  We therefore reverse this.
- */
-static void fix_slots(PyTypeObject *py_type, sipPySlotDef *psd)
-{
-    while (psd->psd_func != NULL)
-    {
-        if (psd->psd_type == iadd_slot && py_type->tp_as_sequence != NULL)
-            py_type->tp_as_sequence->sq_inplace_concat = NULL;
-
-        if (psd->psd_type == iconcat_slot && py_type->tp_as_number != NULL)
-            py_type->tp_as_number->nb_inplace_add = NULL;
-
-        ++psd;
-    }
 }
 
 
@@ -13192,25 +13181,6 @@ static int type_setattro(PyObject *py_type, PyObject *name, PyObject *value)
             &PyType_Type, Py_tp_setattro);
 
     return type_setattro_slot(py_type, name, value);
-}
-
-
-/*
- * Set an attribute of a type using type.__setattr__() where the name is a C
- * string.
- */
-static int type_setattr(PyObject *py_type, const char *name, PyObject *value)
-{
-    PyObject *name_obj;
-    int rc;
-
-    if ((name_obj = PyUnicode_FromString(name)) == NULL)
-        return -1;
-
-    rc = type_setattro(py_type, name_obj, value);
-    Py_DECREF(name_obj);
-
-    return rc;
 }
 
 

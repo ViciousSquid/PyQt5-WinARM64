@@ -315,3 +315,86 @@ Files: `sip.h`, `sipint.h`, `siplib.c`, `objmap.c`, `qtlib.c`,
   `--gc-stress` OK; CPython 3.13.16 52/52 OK, with `--gc-stress` OK.
   Official PyQt5-sip 12.15.0 baseline still 52/52 OK (new test
   `test_weakref_attribute_and_callback`).
+
+### Step 5 – generated classes and enums created from `PyType_Spec`s
+
+Files: `siplib.c`, tests.
+
+* Removed the `currentType` back door, `sipWrapperType_alloc()`,
+  `sipEnumType_alloc()`, `addClassSlots()`, `addTypeSlots()` and
+  `fix_slots()`.  No code writes into a `PyTypeObject`/`PyHeapTypeObject`
+  any more.
+* `set_py_slots()` maps each `sipPySlotDef` onto a `void *[SIP_NR_SLOT_IDS]`
+  table indexed by `Py_*` slot id (same mapping and same "last one wins"
+  order as `addTypeSlots()`, e.g. `len_slot` → `Py_mp_length` +
+  `Py_sq_length`, `getitem_slot` → `Py_mp_subscript` + `slot_sq_item`,
+  comparisons → `slot_richcompare`).  The table is de-duplicated by
+  construction, so no slot id is ever passed twice.
+* `create_type()` turns the table into `PyType_Slot[]`, builds a
+  `PyType_Spec` named `"<module>.<name>"` (flags
+  `Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE`, `basicsize`/`itemsize` 0 =
+  inherit; GC, traverse and clear are inherited from `sip.wrapper` /
+  `int`) and calls `PyType_FromMetaclass(metatype, NULL, &spec, bases)`,
+  then sets `__name__` through `type.__setattr__` so `tp_name` is the short
+  name, exactly as `type_new()` produced.
+* `createClassType()` supplies `Py_tp_doc` (docstring without the
+  auto-docstring marker), `Py_bf_getbuffer`/`Py_bf_releasebuffer`
+  (`sipSimpleWrapper_getbuffer/releasebuffer`), the class's Python slots and
+  `Py_tp_init` = `ctd_init_mixin`.  `createContainerType()` checks the
+  metatype is a `sip.wrappertype` (its type data is required), links
+  `wt_td`/`td_py_type` (previously done by the alloc hook and
+  `sipWrapperType_init`), then installs the initial dict entries
+  (`__module__`, non-lazy methods such as `__getattr__`) with
+  `type.__setattr__` – which runs `update_slot()` for dunder names, the
+  same slot dispatchers `type_new()`'s `fixup_slot_dispatchers()` set.
+* Why `fix_slots()` is gone rather than ported: it undid
+  `type_new()`'s `fixup_slot_dispatchers()` copying `nb_inplace_add` into
+  `sq_inplace_concat` (and vice versa).  `PyType_FromMetaclass()` never runs
+  `fixup_slot_dispatchers()`, so there is nothing to undo.  Python
+  sub-classes are still created by `type_new()` and behave as before
+  (upstream only fixed the generated type itself).
+* `createUnscopedEnum()` uses the same path with metatype `sip.enumtype`,
+  base `int` and the enum's Python slots; type data `type` and
+  `td_py_type` are linked directly.
+* Sub-classing an enum: upstream's alloc hook raised
+  `TypeError("enums cannot be sub-classed")`.  `sip.enumtype` now has a
+  `tp_init` raising the same exception (it is only reached when
+  `sip.enumtype` is called from Python, i.e. by a `class` statement).
+* `getScopeDict()` returns `sip_type_dict()` of the scope.
+
+Behavioural deviations accepted in this step (documented, deliberate):
+
+1. **Unscoped enum members no longer have an instance `__dict__`.**
+   `type_new()` gave the `int` subclass a *managed* dict
+   (`__dictoffset__ == -1`).  `Py_TPFLAGS_MANAGED_DICT` is not part of the
+   3.12 limited API, and the pre-3.12 alternative (negative
+   `__dictoffset__`) is unusable for `int` subclasses on 3.12+ because
+   compact `int`s have no `ob_size` for `_PyObject_ComputedDictPointer()`
+   to use.  Nothing in sip or PyQt5 stores attributes on enum members.
+2. A Python-level `%Metatype` with a custom `__new__` cannot be used for
+   generated classes (`PyType_FromMetaclass()` rejects it), and a custom
+   metatype's `__init__` is not run for generated classes.  PyQt5 5.15.11
+   uses no `%Metatype`.
+3. `__weakref__` is provided by `sip.simplewrapper` (step 4) rather than by
+   each generated class's dict.
+
+Rejected approaches:
+
+* Keep calling the metatype (`type_new()`) and expose C slots as dunder
+  methods in the class dict: `type_new()` would install generic
+  `slot_nb_*` dispatchers, which call `__radd__` etc. for reflected
+  operands instead of calling the sip slot with the operands swapped
+  (`3 * QPoint(1, 2)` relies on the latter), and adds a Python call per
+  operator.
+* An intermediate spec-created "slot carrier" base under each class/enum:
+  changes `__mro__`/`__bases__` (a fake class visible to users).
+* Setting `Py_TPFLAGS_MANAGED_DICT`/`MANAGED_WEAKREF` by value in a spec:
+  not part of the 3.12 limited API, so not Stable ABI.
+
+* Census: **136 → 116**.
+* Tests: 58 tests (new `TestTypeCreation`: enum sub-classing message,
+  non-lazy `__getattr__` and `__module__` in the class dict, nested type
+  module/identity, in-place operators on Python sub-classes, generated types
+  are heap types, wrapper MRO).  CPython 3.12.3: OK, `--gc-stress` OK;
+  CPython 3.13.16: OK, `--gc-stress` OK; official 12.15.0 baseline: OK on
+  both.

@@ -252,6 +252,56 @@ class TestSlots(unittest.TestCase):
             self.assertEqual(copy.deepcopy(v), v)
 
 
+class TestTypeCreation(unittest.TestCase):
+
+    def test_enum_cannot_be_subclassed(self):
+        with self.assertRaises(TypeError) as cm:
+            class E(QEvent.Type):
+                pass
+        self.assertEqual(str(cm.exception), "enums cannot be sub-classed")
+
+    def test_nonlazy_methods_in_type_dict(self):
+        self.assertIn("__getattr__", QObject.__dict__)
+        self.assertEqual(QObject.__dict__["__module__"], "PyQt5.QtCore")
+
+    def test_nested_type_attributes(self):
+        self.assertEqual(QStyleOptionButton.ButtonFeature.__module__,
+                "PyQt5.QtWidgets")
+        self.assertIs(QStyleOptionButton.ButtonFeature,
+                QStyleOptionButton.__dict__["ButtonFeature"])
+
+    def test_inplace_operators_in_subclass(self):
+
+        class Bytes(QByteArray):
+            pass
+
+        b = Bytes(b"ab")
+        b += QByteArray(b"c")
+        self.assertEqual(bytes(b), b"abc")
+        b += b"d"
+        self.assertEqual(bytes(b), b"abcd")
+
+        class Point(QPoint):
+            pass
+
+        p = Point(1, 1)
+        p += QPoint(2, 2)
+        self.assertEqual(p, QPoint(3, 3))
+        self.assertIsInstance(p + QPoint(1, 1), QPoint)
+
+    def test_heap_types(self):
+        heap = 1 << 9
+        # The sip.* types themselves are static upstream and heap types in the
+        # abi3 runtime so only the generated types are checked.
+        for t in (QObject, QEvent.Type, QStyleOptionButton.ButtonFeature):
+            self.assertTrue(t.__flags__ & heap, t)
+
+    def test_wrapper_type_identity(self):
+        self.assertIs(type(QStyleOptionButton), sip.wrappertype)
+        self.assertEqual(QObject.__mro__[-3:], (sip.wrapper,
+                sip.simplewrapper, object))
+
+
 class TestEnums(unittest.TestCase):
 
     def test_unscoped_enum(self):
