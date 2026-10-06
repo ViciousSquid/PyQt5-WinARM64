@@ -65,16 +65,18 @@ jobs:
           Get-FileHash $pyd -Algorithm SHA256
           "PYQT_TEST_ROOT=$root" | Out-File -FilePath "$env:GITHUB_ENV" -Encoding utf8
 
-      - name: Install Python 3.11.9 ARM64
+      - name: Prepare Python 3.11.9 ARM64 runtime
         shell: pwsh
         run: |
-          $installer = "$env:RUNNER_TEMP\python-3.11.9-arm64.exe"
-          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-arm64.exe" -OutFile $installer
-          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne "58f3a4e91b63d5a680ecc77c1db4565a1e3966e8656d4c8b89200d58c1f5c4f3") { throw "Python 3.11.9 SHA mismatch" }
+          $archive = "$env:RUNNER_TEMP\python-3.11.9-arm64.zip"
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-arm64.zip" -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne "bf349dcc73119f82a4fde5ce579d7edf7f4b7ea83ee98c174320e5ef184111d4") { throw "Python 3.11.9 ARM64 ZIP SHA mismatch" }
           $target = "$env:RUNNER_TEMP\Python311"
-          $p = Start-Process $installer -ArgumentList "/quiet","InstallAllUsers=0","PrependPath=0","Include_launcher=0","InstallLauncherAllUsers=0","Include_pip=1","TargetDir=$target" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Python 3.11.9 installer failed: $($p.ExitCode)" }
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          Expand-Archive -Path $archive -DestinationPath $target -Force
+          & "$target\python.exe" -c "import platform,sys; print(platform.machine()); print(sys.version)"
+          if ((& "$target\python.exe" -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python 3.11.9 runtime is not ARM64" }
 
       - name: Test same .pyd under Python 3.11
         shell: pwsh
