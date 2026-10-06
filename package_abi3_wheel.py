@@ -20,7 +20,7 @@ if len(pyds) != 1:
     raise SystemExit(f"Expected one SIP extension, found: {pyds}")
 
 src_pyd = pyds[0]
-dst_pyd = pkg / "sip.abi3.pyd"
+dst_pyd = pkg / "sip.abi3-win_arm64.pyd"
 if src_pyd != dst_pyd:
     if dst_pyd.exists():
         dst_pyd.unlink()
