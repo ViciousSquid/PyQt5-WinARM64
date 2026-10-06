@@ -20,6 +20,33 @@ import weakref
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+
+def _add_windows_qt_paths():
+    """Make the Qt DLLs and plugins bundled with a PyQt5 wheel findable on
+    Windows (as abi3_smoke_test.py does).
+    """
+
+    import importlib.util
+
+    spec = importlib.util.find_spec("PyQt5")
+
+    for pkg_dir in spec.submodule_search_locations or []:
+        qt_dir = os.path.join(pkg_dir, "Qt5")
+
+        for dll_dir in (pkg_dir, os.path.join(qt_dir, "bin")):
+            if os.path.isdir(dll_dir):
+                _dll_dirs.append(os.add_dll_directory(dll_dir))
+
+        plugins = os.path.join(qt_dir, "plugins")
+        if os.path.isdir(plugins):
+            os.environ.setdefault("QT_PLUGIN_PATH", plugins)
+
+
+_dll_dirs = []
+
+if sys.platform == "win32":
+    _add_windows_qt_paths()
+
 from PyQt5 import sip
 from PyQt5.QtCore import (QByteArray, QCoreApplication, QEvent, QLineF,
         QObject, QPoint, QPointF, QRect, QSize, QSizeF, Qt, QTimer, QUrl,

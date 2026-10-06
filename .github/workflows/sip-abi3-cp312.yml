@@ -1,0 +1,164 @@
+name: SIP 6.8.6 cp312-abi3 runtime (Windows ARM64)
+
+# Builds the converted PyQt5.sip runtime in sip-abi3/ as a single
+# cp312-abi3 wheel using the CPython 3.12 headers (the Stable ABI floor, see
+# ABI3_MIGRATION.md step 8) and runs the runtime test suite against that one
+# wheel on CPython 3.12, 3.13 and 3.14.  The existing v5.15.11 PyQt5 release
+# wheel is only downloaded (SHA-256 pinned) for testing; no release is
+# created or modified.
+
+on:
+  push:
+    branches: [claude/gifted-mayer-utcogb]
+    paths:
+      - "sip-abi3/**"
+      - ".github/workflows/sip-abi3-cp312.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYQT5_WHEEL: pyqt5_winarm64-5.15.11-cp38-abi3-win_arm64.whl
+  PYQT5_WHEEL_SHA256: 1d85a222a0b456229951ed27359cfe23136c2356e8be0750c6761c532816c2cc
+
+jobs:
+  build:
+    name: Build cp312-abi3 wheel
+    runs-on: windows-11-arm
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up ARM64 CPython 3.12 (the Stable ABI floor)
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: arm64
+
+      - name: Verify native ARM64 CPython 3.12
+        shell: pwsh
+        run: |
+          python -c "import platform, sys; print(platform.machine(), sys.version)"
+          if ((python -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Not native ARM64 Python" }
+          if ((python -c "import sys; print(sys.version_info[:2] == (3, 12))") -ne "True") { throw "Not CPython 3.12" }
+
+      - name: Build the wheel
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .\sip-abi3 2>&1 | Tee-Object build.log
+          if ($LASTEXITCODE -ne 0) { throw "Wheel build failed" }
+          $wheel = @(Get-ChildItem dist\*.whl)
+          if ($wheel.Count -ne 1) { throw "Expected one wheel, found $($wheel.Count)" }
+          Get-FileHash $wheel[0].FullName -Algorithm SHA256
+
+      - name: Check the wheel contents and tag
+        shell: pwsh
+        run: |
+          $wheel = @(Get-ChildItem dist\*.whl)[0]
+          python sip-abi3\tools\check_wheel.py $wheel.FullName win_arm64
+          if ($LASTEXITCODE -ne 0) { throw "Wheel check failed" }
+
+      - name: Check the extension only imports the Stable ABI (python3.dll)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path unpacked | Out-Null
+          $wheel = @(Get-ChildItem dist\*.whl)[0]
+          python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall('unpacked')" $wheel.FullName
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem -Path "$install\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match "Hostarm64\\arm64" } | Select-Object -First 1
+          if (-not $dumpbin) { $dumpbin = Get-ChildItem -Path "$install\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Select-Object -First 1 }
+          & $dumpbin.FullName /dependents unpacked\PyQt5\sip.pyd | Tee-Object dependents.txt
+          $deps = Get-Content dependents.txt
+          if (-not ($deps -match "^\s+python3\.dll$")) { throw "sip.pyd does not link against python3.dll" }
+          if ($deps -match "^\s+python3\d+\.dll$") { throw "sip.pyd links against a version specific python3X.dll" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sip-cp312-abi3-win-arm64
+          path: |
+            dist/*.whl
+            build.log
+            dependents.txt
+
+  test:
+    name: Runtime tests on CPython ${{ matrix.python }}
+    needs: build
+    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sip-cp312-abi3-win-arm64
+
+      - name: Set up ARM64 CPython ${{ matrix.python }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: arm64
+
+      - name: Install the PyQt5 5.15.11 ARM64 release wheel and the abi3 sip wheel
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/ViciousSquid/PyQt5-WinARM64/releases/download/v5.15.11/$env:PYQT5_WHEEL" -OutFile $env:PYQT5_WHEEL
+          $actual = (Get-FileHash $env:PYQT5_WHEEL -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:PYQT5_WHEEL_SHA256) { throw "PyQt5 wheel SHA mismatch: $actual" }
+          python -m pip install --no-deps $env:PYQT5_WHEEL
+          $wheel = @(Get-ChildItem dist\*.whl)
+          if ($wheel.Count -ne 1) { throw "Expected one sip wheel, found $($wheel.Count)" }
+          python -m pip install --no-deps --force-reinstall $wheel[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+          python -m pip list
+
+      - name: Record the loaded sip binary
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "import hashlib, platform, sys; import PyQt5.sip as sip; print(platform.machine(), sys.version); print('SIP_FILE', sip.__file__); print('SIP_PYD_SHA256', hashlib.sha256(open(sip.__file__, 'rb').read()).hexdigest()); print('SIP_VERSION_STR', sip.SIP_VERSION_STR)" | Tee-Object "sip-${{ matrix.python }}.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Import failed" }
+
+      - name: Run the runtime tests
+        shell: pwsh
+        run: |
+          python sip-abi3\tests\run_runtime_tests.py --python python 2>&1 | Tee-Object "tests-${{ matrix.python }}.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Runtime tests failed on ${{ matrix.python }}" }
+
+      - name: Run the runtime tests with GC stress
+        shell: pwsh
+        run: |
+          python sip-abi3\tests\run_runtime_tests.py --python python --gc-stress 2>&1 | Tee-Object "tests-gc-${{ matrix.python }}.txt"
+          if ($LASTEXITCODE -ne 0) { throw "GC stress runtime tests failed on ${{ matrix.python }}" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.python }}
+          path: |
+            sip-${{ matrix.python }}.txt
+            tests-${{ matrix.python }}.txt
+            tests-gc-${{ matrix.python }}.txt
+
+  same-binary:
+    name: Verify one binary was tested everywhere
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          merge-multiple: true
+
+      - name: Compare the loaded sip.pyd hashes
+        run: |
+          grep -h '^SIP_PYD_SHA256' sip-*.txt | sort | uniq -c
+          test "$(grep -h '^SIP_PYD_SHA256' sip-*.txt | sort -u | wc -l)" -eq 1
+          test "$(ls sip-*.txt | wc -l)" -eq 3
