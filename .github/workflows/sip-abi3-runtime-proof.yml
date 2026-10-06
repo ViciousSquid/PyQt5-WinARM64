@@ -27,8 +27,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: sip-12.15.0-abi3-build-evidence
-          github-token: ${{ secrets.GITHUB_TOKEN ${{
-          run-id: ${{ env.SOURCE_RUN_ID ${{
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ env.SOURCE_RUN_ID }}
 
       - name: Download exact PyQt5 5.15.11 ARM64 wheel
         shell: pwsh
