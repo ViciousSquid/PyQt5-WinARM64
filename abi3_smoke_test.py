@@ -1,7 +1,12 @@
 import hashlib
+import os
 import platform
 import sys
 from pathlib import Path
+
+root = os.environ.get("PYQT_TEST_ROOT")
+if root:
+    sys.path.insert(0, root)
 
 import PyQt5
 import PyQt5.sip as sip
