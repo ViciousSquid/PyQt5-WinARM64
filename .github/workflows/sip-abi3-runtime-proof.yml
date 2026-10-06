@@ -51,10 +51,17 @@ jobs:
           if (Test-Path $root) { Remove-Item -Recurse -Force $root }
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $sipStage = "$env:RUNNER_TEMP\PyQtSipStage"
+          if (Test-Path $sipStage) { Remove-Item -Recurse -Force $sipStage }
+          New-Item -ItemType Directory -Force -Path $sipStage | Out-Null
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\$env:PYQT5_WHEEL"), $root)
-          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl"), $root)
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ".\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl"), $sipStage)
+          $sipPyd = Join-Path $sipStage "PyQt5\sip.abi3-win_arm64.pyd"
+          if (-not (Test-Path $sipPyd)) { throw "SIP ABI3 .pyd missing from SIP wheel" }
+          Copy-Item $sipPyd (Join-Path $root "PyQt5\sip.abi3-win_arm64.pyd") -Force
           $pyd = Join-Path $root "PyQt5\sip.abi3-win_arm64.pyd"
-          if (-not (Test-Path $pyd)) { throw "SIP ABI3 .pyd missing from extracted tree" }
+          Get-FileHash $sipPyd -Algorithm SHA256
+          Get-FileHash $pyd -Algorithm SHA256
           Get-FileHash $pyd -Algorithm SHA256
           "PYQT_TEST_ROOT=$root" | Out-File -FilePath "$env:GITHUB_ENV" -Encoding utf8
 
