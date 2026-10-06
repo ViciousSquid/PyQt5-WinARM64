@@ -40,43 +40,9 @@ jobs:
       - name: Repackage the exact compiled .pyd as cp311-abi3
         shell: pwsh
         run: |
-          python -c "import zipfile, pathlib; p='PyQt5_sip-12.15.0-cp311-cp311-win_arm64.whl'; print(zipfile.ZipFile(p).namelist())"
-          python - <<'PY'
-          from pathlib import Path
-          import base64, csv, hashlib, io, re, zipfile
-          src = Path("PyQt5_sip-12.15.0-cp311-cp311-win_arm64.whl")
-          out = Path("PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl")
-          root = Path("_sip_repack")
-          import shutil
-          shutil.rmtree(root, ignore_errors=True)
-          root.mkdir()
-          with zipfile.ZipFile(src) as z:
-              z.extractall(root)
-          pyd = next(root.glob("PyQt5/sip*.pyd"))
-          pyd.rename(root / "PyQt5/sip.abi3.pyd")
-          di = next(root.glob("*.dist-info"))
-          wheel = di / "WHEEL"
-          txt = wheel.read_text()
-          wheel.write_text(re.sub(r"^Tag:.*$", "Tag: cp311-abi3-win_arm64", txt, flags=re.M))
-          rec = di / "RECORD"
-          files = [p for p in root.rglob("*") if p.is_file() and p != rec]
-          rows = []
-          for p in files:
-              data = p.read_bytes()
-              digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
-              rows.append((p.relative_to(root).as_posix(), "sha256="+digest, str(len(data))))
-          rows.append((rec.relative_to(root).as_posix(), "", ""))
-          buf = io.StringIO(newline="")
-          csv.writer(buf, lineterminator="\n").writerows(rows)
-          rec.write_text(buf.getvalue())
-          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-              for p in files + [rec]:
-                  z.write(p, p.relative_to(root).as_posix())
-          print("wheel", out)
-          print("pyd_sha256", hashlib.sha256((root/"PyQt5/sip.abi3.pyd").read_bytes()).hexdigest())
-          PY
-          Get-FileHash .\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl -Algorithm SHA256
+          python repackage_compiled_abi3_wheel.py
           if (-not (Test-Path .\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl)) { throw "ABI3 wheel not created" }
+          Get-FileHash .\PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl -Algorithm SHA256
 
       - name: Prepare extracted PyQt5 runtime tree
         shell: pwsh
