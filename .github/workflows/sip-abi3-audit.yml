@@ -42,10 +42,11 @@ jobs:
           if ((python -c "import platform; print(platform.machine())") -ne "ARM64") { throw "Python is not ARM64" }
           if ((python -c "import sys; print(sys.version_info[:2] == (3,11))") -ne "True") { throw "Python is not 3.11" }
 
-      - name: Install exact SIP build tool
+      - name: Install exact build prerequisites
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
+          python -m pip install wheel
           python -m pip install "sip==$env:SIP_VERSION"
           $v = python -m pip show sip | Select-String "^Version:" | ForEach-Object { $_.ToString().Split(":",2)[1].Trim() }
           if ($v -ne $env:SIP_VERSION) { throw "Unexpected SIP build tool version: $v" }
