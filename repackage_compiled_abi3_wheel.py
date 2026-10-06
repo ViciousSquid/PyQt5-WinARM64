@@ -19,7 +19,7 @@ with zipfile.ZipFile(src) as z:
     z.extractall(root)
 
 pyd = next(root.glob("PyQt5/sip*.pyd"))
-pyd.rename(root / "PyQt5/sip.abi3.pyd")
+pyd.rename(root / "PyQt5/sip.abi3-win_arm64.pyd")
 
 dist_info = next(root.glob("*.dist-info"))
 wheel = dist_info / "WHEEL"
@@ -47,5 +47,5 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(path, path.relative_to(root).as_posix())
 
 print(f"WHEEL={out}")
-print(f"PYD_SHA256={hashlib.sha256((root / 'PyQt5/sip.abi3.pyd').read_bytes()).hexdigest()}")
+print(f"PYD_SHA256={hashlib.sha256((root / 'PyQt5/sip.abi3-win_arm64.pyd').read_bytes()).hexdigest()}")
 print(f"WHEEL_SHA256={hashlib.sha256(out.read_bytes()).hexdigest()}")
