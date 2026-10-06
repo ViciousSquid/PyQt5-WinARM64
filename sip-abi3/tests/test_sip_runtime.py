@@ -614,6 +614,176 @@ class TestHelperTypes(unittest.TestCase):
         gc.collect()
 
 
+class TestImmutability(unittest.TestCase):
+
+    def test_sip_implementation_types_are_immutable(self):
+        mdescr = type(QObject.__dict__["objectName"])
+        dir(QStyleOption)
+        vdescr = type(QStyleOption.__dict__["rect"])
+        for t in (sip.wrappertype, sip.simplewrapper, sip.wrapper,
+                type(QEvent.Type), sip.voidptr, sip.array, mdescr, vdescr):
+            with self.assertRaises(TypeError, msg=t):
+                t.new_attribute = 1
+            with self.assertRaises(TypeError, msg=t):
+                t.__name__ = "renamed"
+            with self.assertRaises((TypeError, AttributeError), msg=t):
+                del t.__doc__
+
+    def test_sip_implementation_type_names(self):
+        self.assertEqual(sip.wrappertype.__name__, "wrappertype")
+        self.assertEqual(sip.simplewrapper.__name__, "simplewrapper")
+        self.assertEqual(sip.voidptr.__name__, "voidptr")
+        for t in (sip.wrappertype, sip.simplewrapper, sip.wrapper,
+                sip.voidptr, sip.array):
+            self.assertEqual(t.__module__, "sip")
+        with self.assertRaises(TypeError) as cm:
+            QObject().setObjectName(sip.voidptr(0x10))
+        self.assertIn("'sip.voidptr'", str(cm.exception))
+
+    def test_generated_classes_are_mutable(self):
+        QPoint.test_attribute = 42
+        try:
+            self.assertEqual(QPoint(1, 2).test_attribute, 42)
+        finally:
+            del QPoint.test_attribute
+        self.assertFalse(hasattr(QPoint, "test_attribute"))
+        QEvent.Type.test_attribute = 1
+        del QEvent.Type.test_attribute
+
+
+class TestUnicode(unittest.TestCase):
+
+    SAMPLES = (
+        "", "a", "ab", "hello world" * 10,                  # ASCII
+        "\xe9", "\xe9a", "caf\xe9" * 7, "\x7f\x80\xff",          # Latin-1
+        "\u4e2d", "\u4e2da", "\u4e2d\u6587\u00e9x" * 5, "\uffff",   # UCS-2
+        "\U0001f600", "\U0001f600a", "x\U0001f600\u4e2d\xe9" * 4,  # UCS-4
+        "\U0010ffff", "\x00", "a\x00b",
+    )
+
+    def round_trip(self, s):
+        o = QObject()
+        o.setObjectName(s)
+        return o.objectName()
+
+    @staticmethod
+    def pep393_size(s):
+        """Return the size of a compact str without a cached UTF-8 copy."""
+
+        # Measure the headers using freshly created strings (which have no
+        # cached UTF-8 representation).
+        ascii_header = sys.getsizeof("".join(["a", "b"])) - 3
+        compact_header = sys.getsizeof("".join(["\xe9", "\xe9"])) - 3
+
+        maxchar = max(map(ord, s), default=0)
+        kind = 1 if maxchar < 0x100 else (2 if maxchar < 0x10000 else 4)
+        header = ascii_header if maxchar < 0x80 else compact_header
+
+        return header + (len(s) + 1) * kind
+
+    def test_round_trip_and_representation(self):
+        for s in self.SAMPLES:
+            r = self.round_trip(s)
+            self.assertIs(type(r), str)
+            self.assertEqual(r, s)
+            self.assertEqual(hash(r), hash(s))
+            self.assertEqual(len(r), len(s))
+            # The size reflects the PEP 393 representation (kind/compactness).
+            self.assertEqual(sys.getsizeof(r), self.pep393_size(s), ascii(s))
+            self.assertEqual(r.isascii(), s.isascii())
+            self.assertEqual({r: 1}[s], 1)
+
+    def test_surrogates(self):
+        # Lone surrogates survive the round trip through a (UTF-16) QString
+        # but a surrogate pair becomes the character it encodes.
+        for s, expected in (("\ud800", "\ud800"), ("a\udfff", "a\udfff"),
+                ("\udc00\ud800", "\udc00\ud800"),
+                ("\ud800\udc00x", "\U00010000x")):
+            r = self.round_trip(s)
+            self.assertEqual(r, expected)
+            self.assertEqual(sys.getsizeof(r), self.pep393_size(expected))
+
+    def test_strings_are_independent(self):
+        r1 = self.round_trip("\xe9")
+        r2 = self.round_trip("\xe9")
+        self.assertEqual(r1, r2)
+        self.assertEqual(r1 + "x", "\xe9x")
+        d = {}
+        for i in range(200):
+            d[self.round_trip(chr(0x41 + i % 26) * (i % 3 + 1))] = i
+        self.assertEqual(len(d), 26 * 3)
+
+    def test_qstring_from_python(self):
+        from PyQt5.QtCore import QByteArray
+        for s in self.SAMPLES:
+            self.assertEqual(QByteArray(s.encode("utf-8")).data().decode(), s)
+
+
+class TestBuiltinMethodSlots(unittest.TestCase):
+
+    def test_connect_emit_disconnect_builtin_method(self):
+        sender = QObject()
+        receiver = QObject()
+        sender.objectNameChanged.connect(receiver.setObjectName)
+        sender.setObjectName("one")
+        self.assertEqual(receiver.objectName(), "one")
+        sender.objectNameChanged.disconnect(receiver.setObjectName)
+        sender.setObjectName("two")
+        self.assertEqual(receiver.objectName(), "one")
+
+    def test_connect_python_bound_method(self):
+        class Receiver(QObject):
+            def __init__(self):
+                super().__init__()
+                self.got = []
+
+            def on_name(self, name):
+                self.got.append(name)
+
+        sender = QObject()
+        receiver = Receiver()
+        sender.objectNameChanged.connect(receiver.on_name)
+        sender.setObjectName("x")
+        sender.objectNameChanged.disconnect(receiver.on_name)
+        sender.setObjectName("y")
+        self.assertEqual(receiver.got, ["x"])
+
+
+class TestTypeDictLifetime(unittest.TestCase):
+
+    def test_repeated_class_creation_and_deletion(self):
+        for i in range(100):
+            calls = []
+
+            class Obj(QObject):
+                def event(self, ev):
+                    calls.append(ev.type())
+                    return super().event(ev)
+
+            o = Obj()
+            for _ in range(3):
+                QCoreApplication.sendEvent(o, QEvent(QEvent.User))
+            self.assertEqual(len(calls), 3)
+            r = weakref.ref(Obj)
+            del o, Obj
+            gc.collect()
+            self.assertIsNone(r())
+
+
+class TestFrames(unittest.TestCase):
+
+    def test_q_classinfo(self):
+        from PyQt5.QtCore import Q_CLASSINFO
+
+        class Info(QObject):
+            Q_CLASSINFO("author", "sip")
+
+        mo = Info.staticMetaObject
+        idx = mo.indexOfClassInfo("author")
+        self.assertGreaterEqual(idx, 0)
+        self.assertEqual(mo.classInfo(idx).value(), "sip")
+
+
 class TestDescriptors(unittest.TestCase):
 
     def test_variable_descriptor(self):
@@ -644,6 +814,23 @@ class TestConversions(unittest.TestCase):
         dt = QDateTime(datetime.datetime(2020, 1, 2, 3, 4, 5))
         self.assertEqual(dt.toPyDateTime(),
                 datetime.datetime(2020, 1, 2, 3, 4, 5))
+
+    def test_datetime_details(self):
+        import datetime
+
+        class MyDate(datetime.date):
+            pass
+
+        self.assertEqual(QDate(MyDate(2021, 5, 6)), QDate(2021, 5, 6))
+        dt = datetime.datetime(2020, 1, 2, 3, 4, 5, 678000)
+        self.assertEqual(QDateTime(dt).toPyDateTime(), dt)
+        self.assertEqual(QTime(datetime.time(1, 2, 3, 4000)).msec(), 4)
+        # A datetime is also a date.
+        self.assertEqual(QDate(dt), QDate(2020, 1, 2))
+        self.assertIs(type(QDate(2020, 1, 2).toPyDate()), datetime.date)
+        self.assertIs(type(QTime(1, 2).toPyTime()), datetime.time)
+        with self.assertRaises(TypeError):
+            QDate("2020-01-02")
 
     def test_strings_and_lists(self):
         o = QObject()

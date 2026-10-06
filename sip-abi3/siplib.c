@@ -10,11 +10,10 @@
 /* Remove when Python v3.12 is no longer supported. */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
-#include <datetime.h>
-#include <frameobject.h>
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <string.h>
@@ -48,7 +47,7 @@ static PyType_Spec sipWrapperType_Spec = {
     "sip.wrappertype",
     -(int)sizeof (sipWrapperTypeData),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_IMMUTABLETYPE,
     sipWrapperType_Slots
 };
 
@@ -566,7 +565,7 @@ static PyType_Spec sipEnumType_Spec = {
     "sip.enumtype",
     -(int)sizeof (sipEnumTypeData),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_IMMUTABLETYPE,
     sipEnumType_Slots
 };
 
@@ -790,6 +789,8 @@ static int set_qualname(PyObject *py_type, const sipTypeDef *scope_td,
         PyObject *name);
 static int type_setattro(PyObject *py_type, PyObject *name, PyObject *value);
 static PyObject *sip_type_dict(PyTypeObject *py_type);
+static PyObject *sip_type_mro(PyTypeObject *py_type);
+static PyObject *lookup_type_dict(PyTypeObject *py_type);
 static int convert_to_enum(PyObject *obj, const sipTypeDef *td, int allow_int);
 static void handle_failed_int_conversion(sipParseFailure *pf, PyObject *arg);
 static void enum_expected(PyObject *obj, const sipTypeDef *td);
@@ -920,6 +921,9 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
     if (PyDict_SetItemString(mod_dict, "array", (PyObject *)sipArray_Type) < 0)
         return NULL;
 
+    if (sip_init_object_types() < 0)
+        return NULL;
+
     /* These will always be needed. */
     if (objectify("__init__", &init_name) < 0)
         return NULL;
@@ -941,7 +945,7 @@ const sipAPIDef *sip_init_library(PyObject *mod_dict)
     /*
      * Get the current interpreter.  This will be shared between all threads.
      */
-    sipInterpreter = PyThreadState_Get()->interp;
+    sipInterpreter = PyInterpreterState_Get();
 
     return &sip_api;
 }
@@ -1090,7 +1094,7 @@ static PyObject *dumpWrapper(PyObject *self, PyObject *arg)
     {
         PyErr_Format(PyExc_TypeError,
                 "dump() argument 1 must be sip.simplewrapper, not %s",
-                Py_TYPE(arg)->tp_name);
+                sip_type_name(Py_TYPE(arg)));
         return NULL;
     }
 
@@ -1098,7 +1102,7 @@ static PyObject *dumpWrapper(PyObject *self, PyObject *arg)
 
     print_object(NULL, (PyObject *)sw);
 
-    printf("    Reference count: %" PY_FORMAT_SIZE_T "d\n", Py_REFCNT(sw));
+    printf("    Reference count: %" PY_FORMAT_SIZE_T "d\n", Py_REFCNT((PyObject *)sw));
     printf("    Address of wrapped object: %p\n", sip_api_get_address(sw));
     printf("    Created by: %s\n", (sipIsDerived(sw) ? "Python" : "C/C++"));
     printf("    To be destroyed by: %s\n", (sipIsPyOwned(sw) ? "Python" : "C/C++"));
@@ -1127,7 +1131,7 @@ static void print_object(const char *label, PyObject *obj)
         printf("    %s: ", label);
 
     if (obj != NULL)
-        PyObject_Print(obj, stdout, 0);
+        sip_api_print_object(obj);
     else
         printf("NULL");
 
@@ -1156,7 +1160,7 @@ static PyObject *transferTo(PyObject *self, PyObject *args)
         }
         else if (!PyObject_TypeCheck(owner, sipWrapper_Type))
         {
-            PyErr_Format(PyExc_TypeError, "transferto() argument 2 must be sip.wrapper, not %s", Py_TYPE(owner)->tp_name);
+            PyErr_Format(PyExc_TypeError, "transferto() argument 2 must be sip.wrapper, not %s", sip_type_name(Py_TYPE(owner)));
             return NULL;
         }
 
@@ -1208,7 +1212,7 @@ static PyObject *assign(PyObject *self, PyObject *args)
         return NULL;
 
     /* Get the assignment helper. */
-    dst_type = Py_TYPE(dst);
+    dst_type = Py_TYPE((PyObject *)dst);
     td = sipWrapperTypeTD((sipWrapperType *)dst_type);
 
     if (sipTypeIsMapped(td))
@@ -1224,7 +1228,7 @@ static PyObject *assign(PyObject *self, PyObject *args)
     }
 
     /* Check the types are compatible. */
-    src_type = Py_TYPE(src);
+    src_type = Py_TYPE((PyObject *)src);
 
     if (src_type == dst_type)
     {
@@ -1273,7 +1277,7 @@ static PyObject *cast(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!O!:cast", sipSimpleWrapper_Type, &sw, sipWrapperType_Type, &wt))
         return NULL;
 
-    ft = Py_TYPE(sw);
+    ft = Py_TYPE((PyObject *)sw);
     tt = (PyTypeObject *)wt;
 
     if (ft == tt || PyType_IsSubtype(tt, ft))
@@ -1767,8 +1771,12 @@ static int sip_api_init_module(sipExportedModuleDef *client,
         sipTypeDef *td = client->em_types[i];
 
         if (td != NULL && !sipTypeIsStub(td) && sipTypeIsClass(td))
-            if (addInstances((sipTypeAsPyTypeObject(td))->tp_dict, &((sipClassTypeDef *)td)->ctd_container.cod_instances) < 0)
+        {
+            PyObject *type_dict = sip_type_dict(sipTypeAsPyTypeObject(td));
+
+            if (type_dict == NULL || addInstances(type_dict, &((sipClassTypeDef *)td)->ctd_container.cod_instances) < 0)
                 return -1;
+        }
     }
 
     /* Add any global static instances. */
@@ -1872,8 +1880,8 @@ static int sip_api_register_py_type(PyTypeObject *type)
 
 
 /*
- * Find the registered type with the given name.  Raise an exception if it
- * couldn't be found.
+ * Find the registered type with the given name (compared with the type's
+ * tp_name, see sip_type_name()).  Raise an exception if it couldn't be found.
  */
 static PyObject *findPyType(const char *name)
 {
@@ -1883,7 +1891,7 @@ static PyObject *findPyType(const char *name)
     {
         PyObject *type = po->object;
 
-        if (strcmp(((PyTypeObject *)type)->tp_name, name) == 0)
+        if (strcmp(sip_type_name((PyTypeObject *)type), name) == 0)
             return type;
     }
 
@@ -1941,7 +1949,11 @@ void *sip_api_malloc(size_t nbytes)
 {
     void *mem;
 
-    if ((mem = PyMem_RawMalloc(nbytes)) == NULL)
+    /*
+     * PyMem_RawMalloc() (which doesn't need the GIL) isn't part of the limited
+     * API.  Its default allocator is malloc() with a zero size treated as 1.
+     */
+    if ((mem = malloc(nbytes != 0 ? nbytes : 1)) == NULL)
         PyErr_NoMemory();
 
     return mem;
@@ -1953,7 +1965,7 @@ void *sip_api_malloc(size_t nbytes)
  */
 void sip_api_free(void *mem)
 {
-    PyMem_RawFree(mem);
+    free(mem);
 }
 
 
@@ -2493,7 +2505,7 @@ static PyObject *buildObject(PyObject *obj, const char *fmt, va_list va)
         if (obj == NULL)
             return el;
 
-        PyTuple_SET_ITEM(obj,i,el);
+        PyTuple_SetItem(obj,i,el);
         ++i;
     }
 
@@ -2623,7 +2635,7 @@ static int parseResult(PyObject *method, PyObject *res,
         }
 
         if (rc == 0)
-            if (!PyTuple_Check(res) || PyTuple_GET_SIZE(res) != tupsz)
+            if (!PyTuple_Check(res) || PyTuple_Size(res) != tupsz)
             {
                 sip_api_bad_catcher_result(method);
                 rc = -1;
@@ -2644,7 +2656,7 @@ static int parseResult(PyObject *method, PyObject *res,
 
             if (tupsz > 0)
             {
-                arg = PyTuple_GET_ITEM(res,i);
+                arg = PyTuple_GetItem(res,i);
                 ++i;
             }
             else
@@ -3409,7 +3421,7 @@ static int parseKwdArgs(PyObject **parseErrp, PyObject *sipArgs,
     else if ((single_arg = PyTuple_New(1)) != NULL)
     {
         Py_INCREF(sipArgs);
-        PyTuple_SET_ITEM(single_arg, 0, sipArgs);
+        PyTuple_SetItem(single_arg, 0, sipArgs);
 
         sipArgs = single_arg;
     }
@@ -3470,7 +3482,7 @@ static int parseKwdArgs(PyObject **parseErrp, PyObject *sipArgs,
 static PyObject *bad_type_str(int arg_nr, PyObject *arg)
 {
     return PyUnicode_FromFormat("argument %d has unexpected type '%s'", arg_nr,
-            Py_TYPE(arg)->tp_name);
+            sip_type_name(Py_TYPE(arg)));
 }
 
 
@@ -3618,12 +3630,12 @@ static int sip_api_parse_pair(PyObject **parseErrp, PyObject *sipArg0,
     }
 
     Py_INCREF(sipArg0);
-    PyTuple_SET_ITEM(args, 0, sipArg0);
+    PyTuple_SetItem(args, 0, sipArg0);
 
     if (sipArg1 != NULL)
     {
         Py_INCREF(sipArg1);
-        PyTuple_SET_ITEM(args, 1, sipArg1);
+        PyTuple_SetItem(args, 1, sipArg1);
     }
 
     /*
@@ -3683,7 +3695,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
     compulsory = TRUE;
     argnr = 0;
     nr_args = 0;
-    nr_pos_args = PyTuple_GET_SIZE(sipArgs);
+    nr_pos_args = PyTuple_Size(sipArgs);
     nr_kwd_args = nr_kwd_args_used = 0;
 
     if (sipKwdArgs != NULL)
@@ -3889,7 +3901,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
 
         if (argnr < nr_pos_args)
         {
-            arg = PyTuple_GET_ITEM(sipArgs, argnr);
+            arg = PyTuple_GetItem(sipArgs, argnr);
             failure.arg_nr = argnr + 1;
         }
         else if (nr_kwd_args != 0 && kwdlist != NULL)
@@ -4092,7 +4104,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
 
                     if (PyBytes_Check(arg))
                     {
-                        char *s = PyBytes_AS_STRING(arg);
+                        char *s = PyBytes_AsString(arg);
 
                         if (*s == '1' || *s == '2' || *s == '9')
                         {
@@ -4130,7 +4142,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
                 {
                     if (PyBytes_Check(arg))
                     {
-                        char *s = PyBytes_AS_STRING(arg);
+                        char *s = PyBytes_AsString(arg);
 
                         if (*s == '1' || *s == '2' || *s == '9')
                         {
@@ -4164,7 +4176,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
                 {
                     if (PyBytes_Check(arg))
                     {
-                        char *s = PyBytes_AS_STRING(arg);
+                        char *s = PyBytes_AsString(arg);
 
                         if (*s == '2' || *s == '9')
                         {
@@ -4982,7 +4994,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
 
                                 if (PyFloat_Check(arg))
                                 {
-                                    *(double *)p = PyFloat_AS_DOUBLE(arg);
+                                    *(double *)p = PyFloat_AsDouble(arg);
                                 }
                                 else
                                 {
@@ -5000,7 +5012,7 @@ static int parsePass1(PyObject **parseErrp, sipSimpleWrapper **selfp,
 
                                 if (PyFloat_Check(arg))
                                 {
-                                    *(float *)p = (float)PyFloat_AS_DOUBLE(arg);
+                                    *(float *)p = (float)PyFloat_AsDouble(arg);
                                 }
                                 else
                                 {
@@ -5275,7 +5287,7 @@ static int parsePass2(sipSimpleWrapper *self, int selfarg, PyObject *sipArgs,
     }
 
     ok = TRUE;
-    nr_pos_args = PyTuple_GET_SIZE(sipArgs);
+    nr_pos_args = PyTuple_Size(sipArgs);
 
     for (a = (selfarg ? 1 : 0); *fmt != '\0' && *fmt != 'W' && ok; ++a)
     {
@@ -5291,7 +5303,7 @@ static int parsePass2(sipSimpleWrapper *self, int selfarg, PyObject *sipArgs,
 
         if (a < nr_pos_args)
         {
-            arg = PyTuple_GET_ITEM(sipArgs, a);
+            arg = PyTuple_GetItem(sipArgs, a);
         }
         else if (sipKwdArgs != NULL)
         {
@@ -5652,11 +5664,11 @@ static int parsePass2(sipSimpleWrapper *self, int selfarg, PyObject *sipArgs,
 
         while (a < nr_pos_args)
         {
-            PyObject *arg = PyTuple_GET_ITEM(sipArgs, a);
+            PyObject *arg = PyTuple_GetItem(sipArgs, a);
 
             /* Add the remaining argument to the tuple. */
             Py_INCREF(arg);
-            PyTuple_SET_ITEM(al, da, arg);
+            PyTuple_SetItem(al, da, arg);
 
             ++a;
             ++da;
@@ -5808,7 +5820,7 @@ static PyObject *convertToSequence(void *array, Py_ssize_t nr_elem,
             Py_DECREF(seq);
         }
 
-        PyTuple_SET_ITEM(seq, i, el_obj);
+        PyTuple_SetItem(seq, i, el_obj);
     }
 
     return seq;
@@ -5950,7 +5962,7 @@ static void addToParent(sipWrapper *self, sipWrapper *owner)
      * The owner holds a real reference so that the cyclic garbage collector
      * works properly.
      */
-    Py_INCREF((sipSimpleWrapper *)self);
+    Py_INCREF((PyObject *)(sipSimpleWrapper *)self);
 }
 
 
@@ -6306,7 +6318,7 @@ static int createClassType(sipExportedModuleDef *client, sipClassTypeDef *ctd,
             st = (PyObject *)sipTypeAsPyTypeObject(sup_td);
 
             Py_INCREF(st);
-            PyTuple_SET_ITEM(bases, i, st);
+            PyTuple_SetItem(bases, i, st);
 
             /*
              * Inherit any garbage collector code rather than look for it each
@@ -6332,7 +6344,7 @@ static int createClassType(sipExportedModuleDef *client, sipClassTypeDef *ctd,
             goto relbases;
     }
     else
-        metatype = (PyObject *)Py_TYPE(PyTuple_GET_ITEM(bases, 0));
+        metatype = (PyObject *)Py_TYPE(PyTuple_GetItem(bases, 0));
 
     /* Create the type dictionary and populate it with any non-lazy methods. */
     if ((type_dict = createTypeDict(client)) == NULL)
@@ -6583,7 +6595,7 @@ static PyObject *pickle_type(PyObject *obj, PyObject *args)
 
     /* We should never get here. */
     PyErr_Format(PyExc_SystemError, "attempt to pickle unknown type '%s'",
-            Py_TYPE(obj)->tp_name);
+            sip_type_name(Py_TYPE(obj)));
 
     return NULL;
 }
@@ -6658,7 +6670,7 @@ static int setReduce(PyTypeObject *type, PyMethodDef *pickler)
      * Save the method.  Note that we don't use PyObject_SetAttr() as we want
      * to bypass any lazy attribute loading (which may not be safe yet).
      */
-    rc = PyType_Type.tp_setattro((PyObject *)type, rstr, descr);
+    rc = type_setattro((PyObject *)type, rstr, descr);
 
     Py_DECREF(descr);
 
@@ -6963,10 +6975,10 @@ static int getSelfFromArgs(sipTypeDef *td, PyObject *args, int argnr,
 
     /* Get self from the argument tuple. */
 
-    if (argnr >= PyTuple_GET_SIZE(args))
+    if (argnr >= PyTuple_Size(args))
         return FALSE;
 
-    self = PyTuple_GET_ITEM(args, argnr);
+    self = PyTuple_GetItem(args, argnr);
 
     if (!PyObject_TypeCheck(self, sipTypeAsPyTypeObject(td)))
         return FALSE;
@@ -7350,7 +7362,7 @@ static int convert_to_enum(PyObject *obj, const sipTypeDef *td, int allow_int)
 static void enum_expected(PyObject *obj, const sipTypeDef *td)
 {
     PyErr_Format(PyExc_TypeError, "a member of enum '%s' is expected not '%s'",
-            sipPyNameOfEnum((sipEnumTypeDef *)td), Py_TYPE(obj)->tp_name);
+            sipPyNameOfEnum((sipEnumTypeDef *)td), sip_type_name(Py_TYPE(obj)));
 }
 
 
@@ -7456,10 +7468,10 @@ static void sip_api_no_method(PyObject *parseErr, const char *scope,
         PyObject *exc;
 
         /* There is an entry for each overload that was tried. */
-        if (PyList_GET_SIZE(parseErr) == 1)
+        if (PyList_Size(parseErr) == 1)
         {
             PyObject *detail = detail_FromFailure(
-                    PyList_GET_ITEM(parseErr, 0));
+                    PyList_GetItem(parseErr, 0));
 
             if (detail != NULL)
             {
@@ -7502,11 +7514,11 @@ static void sip_api_no_method(PyObject *parseErr, const char *scope,
                 exc = PyUnicode_FromFormat("%s%s%s(): %s", scope, sep, method,
                         summary);
 
-            for (i = 0; i < PyList_GET_SIZE(parseErr); ++i)
+            for (i = 0; i < PyList_Size(parseErr); ++i)
             {
                 PyObject *failure;
                 PyObject *detail = detail_FromFailure(
-                        PyList_GET_ITEM(parseErr, i));
+                        PyList_GetItem(parseErr, i));
 
                 if (detail != NULL)
                 {
@@ -7648,7 +7660,7 @@ static PyObject *detail_FromFailure(PyObject *failure_obj)
         else
             detail = PyUnicode_FromFormat(
                     "argument '%s' has unexpected type '%s'",
-                    failure->arg_name, Py_TYPE(failure->detail_obj)->tp_name);
+                    failure->arg_name, sip_type_name(Py_TYPE(failure->detail_obj)));
 
         break;
 
@@ -7719,7 +7731,7 @@ static void sip_api_bad_operator_arg(PyObject *self, PyObject *arg,
     case iconcat_slot:
         PyErr_Format(PyExc_TypeError,
                 "cannot concatenate '%s' and '%s' objects",
-                Py_TYPE(self)->tp_name, Py_TYPE(arg)->tp_name);
+                sip_type_name(Py_TYPE(self)), sip_type_name(Py_TYPE(arg)));
         break;
 
     case repeat_slot:
@@ -7737,7 +7749,7 @@ static void sip_api_bad_operator_arg(PyObject *self, PyObject *arg,
     if (sn != NULL)
         PyErr_Format(PyExc_TypeError,
                 "unsupported operand type(s) for %s: '%s' and '%s'", sn,
-                Py_TYPE(self)->tp_name, Py_TYPE(arg)->tp_name);
+                sip_type_name(Py_TYPE(self)), sip_type_name(Py_TYPE(arg)));
 }
 
 
@@ -7768,7 +7780,7 @@ static void sip_api_bad_class(const char *classname)
  */
 static void sip_api_bad_catcher_result(PyObject *method)
 {
-    PyObject *mname, *etype, *evalue, *etraceback;
+    PyObject *mfunc, *mself, *mname, *etype, *evalue, *etraceback;
 
     /*
      * Get the current exception object if there is one.  Its string
@@ -7782,29 +7794,30 @@ static void sip_api_bad_catcher_result(PyObject *method)
      * This is part of the public API so we make no assumptions about the
      * method object.
      */
-    if (!PyMethod_Check(method) ||
-        PyMethod_GET_FUNCTION(method) == NULL ||
-        !PyFunction_Check(PyMethod_GET_FUNCTION(method)) ||
-        PyMethod_GET_SELF(method) == NULL)
+    if (!sipMethod_Check(method) ||
+        (mfunc = sipMethod_Function(method)) == NULL ||
+        !sipFunction_Check(mfunc) ||
+        (mself = sipMethod_Self(method)) == NULL ||
+        (mname = PyObject_GetAttrString(mfunc, "__name__")) == NULL)
     {
         PyErr_Format(PyExc_TypeError,
                 "invalid argument to sipBadCatcherResult()");
         return;
     }
 
-    mname = ((PyFunctionObject *)PyMethod_GET_FUNCTION(method))->func_name;
-
     if (evalue != NULL)
     {
         PyErr_Format(etype, "invalid result from %s.%U(), %S",
-                Py_TYPE(PyMethod_GET_SELF(method))->tp_name, mname, evalue);
+                sip_type_name(Py_TYPE(mself)), mname, evalue);
         Py_DECREF(evalue);
     }
     else
     {
         PyErr_Format(PyExc_TypeError, "invalid result from %s.%U()",
-                Py_TYPE(PyMethod_GET_SELF(method))->tp_name, mname);
+                sip_type_name(Py_TYPE(mself)), mname);
     }
+
+    Py_DECREF(mname);
 
     Py_XDECREF(etype);
 }
@@ -7884,7 +7897,7 @@ static void sip_api_transfer_to(PyObject *self, PyObject *owner)
             }
             else
             {
-                Py_INCREF(sw);
+                Py_INCREF((PyObject *)sw);
                 removeFromParent((sipWrapper *)sw);
                 sipResetPyOwned(sw);
             }
@@ -7903,7 +7916,7 @@ static void sip_api_transfer_to(PyObject *self, PyObject *owner)
 
             if (!sipCppHasRef(sw))
             {
-                Py_INCREF(sw);
+                Py_INCREF((PyObject *)sw);
                 removeFromParent((sipWrapper *)sw);
                 sipResetPyOwned(sw);
 
@@ -7923,7 +7936,7 @@ static void sip_api_transfer_to(PyObject *self, PyObject *owner)
             }
             else
             {
-                Py_INCREF(sw);
+                Py_INCREF((PyObject *)sw);
                 removeFromParent((sipWrapper *)sw);
                 sipResetPyOwned(sw);
             }
@@ -8336,7 +8349,7 @@ static int sip_api_add_type_instance(PyObject *dict, const char *name,
 static PyObject *getDictFromObject(PyObject *obj)
 {
     if (PyObject_TypeCheck(obj, sipWrapperType_Type))
-        obj = ((PyTypeObject *)obj)->tp_dict;
+        obj = sip_type_dict((PyTypeObject *)obj);
 
     return obj;
 }
@@ -8402,16 +8415,27 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
      * reference to it is the single instance of the type which is in the
      * process of being garbage collected.
      */
-    cls = (PyObject *)Py_TYPE(sipSelf);
-    mro = ((PyTypeObject *)cls)->tp_mro;
+    cls = (PyObject *)Py_TYPE((PyObject *)sipSelf);
 
-    if (mro == NULL)
+    if ((mro = sip_type_mro((PyTypeObject *)cls)) == NULL)
+    {
+        PyErr_Clear();
         goto release_gil;
+    }
+
+    if (mro == Py_None)
+    {
+        Py_DECREF(mro);
+        goto release_gil;
+    }
 
     /* Get any reimplementation. */
 
     if ((mname_obj = PyUnicode_FromString(mname)) == NULL)
+    {
+        Py_DECREF(mro);
         goto release_gil;
+    }
 
     /*
      * We don't use PyObject_GetAttr() because that might find the generated
@@ -8419,9 +8443,10 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
      * the MRO).  However that means we must explicitly check that the class
      * hierarchy is fully initialised.
      */
-    if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)Py_TYPE(sipSelf))) < 0)
+    if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)Py_TYPE((PyObject *)sipSelf))) < 0)
     {
         Py_DECREF(mname_obj);
+        Py_DECREF(mro);
         goto release_gil;
     }
 
@@ -8431,6 +8456,7 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
         if ((reimp = PyDict_GetItem(sipSelf->dict, mname_obj)) != NULL && PyCallable_Check(reimp))
         {
             Py_DECREF(mname_obj);
+            Py_DECREF(mro);
 
             Py_INCREF(reimp);
             return reimp;
@@ -8441,13 +8467,13 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
 
     reimp = NULL;
 
-    for (i = 0; i < PyTuple_GET_SIZE(mro); ++i)
+    for (i = 0; i < PyTuple_Size(mro); ++i)
     {
         PyObject *cls_dict, *cls_attr;
 
-        cls = PyTuple_GET_ITEM(mro, i);
+        cls = PyTuple_GetItem(mro, i);
 
-        cls_dict = ((PyTypeObject *)cls)->tp_dict;
+        cls_dict = sip_type_dict((PyTypeObject *)cls);
 
         /*
          * Check any possible reimplementation is not the wrapped C++ method or
@@ -8468,24 +8494,23 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
          * Emulate the behaviour of a descriptor to make sure we return a bound
          * method.
          */
-        if (PyMethod_Check(reimp))
+        descrgetfunc descr_get;
+
+        if (sipMethod_Check(reimp))
         {
-            /* It's already a method but make sure it is bound. */
-            if (PyMethod_GET_SELF(reimp) != NULL)
-                Py_INCREF(reimp);
-            else
-                reimp = PyMethod_New(PyMethod_GET_FUNCTION(reimp),
-                        (PyObject *)sipSelf);
+            /*
+             * It's already a method (and Python v3 methods are always bound).
+             */
+            Py_INCREF(reimp);
         }
-        else if (PyFunction_Check(reimp))
+        else if (sipFunction_Check(reimp))
         {
-            reimp = PyMethod_New(reimp, (PyObject *)sipSelf);
+            reimp = sipMethod_New(reimp, (PyObject *)sipSelf);
         }
-        else if (Py_TYPE(reimp)->tp_descr_get)
+        else if ((descr_get = (descrgetfunc)PyType_GetSlot(Py_TYPE(reimp), Py_tp_descr_get)) != NULL)
         {
             /* It is a descriptor, so assume it will do the right thing. */
-            reimp = Py_TYPE(reimp)->tp_descr_get(reimp, (PyObject *)sipSelf,
-                    cls);
+            reimp = descr_get(reimp, (PyObject *)sipSelf, cls);
         }
         else
         {
@@ -8495,9 +8520,14 @@ static PyObject *sip_api_is_py_method_12_8(sip_gilstate_t *gil, char *pymc,
              */
             Py_INCREF(reimp);
         }
+
+        /* The class (which is referenced by the MRO) is no longer needed. */
+        Py_DECREF(mro);
     }
     else
     {
+        Py_DECREF(mro);
+
         /* Use the fast track in future. */
         *pymc = 1;
 
@@ -8626,13 +8656,13 @@ void *sip_api_get_cpp_ptr(sipSimpleWrapper *sw, const sipTypeDef *td)
     if (td != NULL)
     {
         if (PyObject_TypeCheck((PyObject *)sw, sipTypeAsPyTypeObject(td)))
-            ptr = cast_cpp_ptr(ptr, Py_TYPE(sw), td);
+            ptr = cast_cpp_ptr(ptr, Py_TYPE((PyObject *)sw), td);
         else
             ptr = NULL;
 
         if (ptr == NULL)
             PyErr_Format(PyExc_TypeError, "could not convert '%s' to '%s'",
-                    Py_TYPE(sw)->tp_name,
+                    sip_type_name(Py_TYPE((PyObject *)sw)),
                     sipPyNameOfContainer(&((const sipClassTypeDef *)td)->ctd_container, td));
     }
 
@@ -8666,7 +8696,7 @@ static int checkPointer(void *ptr, sipSimpleWrapper *sw)
         PyErr_Format(PyExc_RuntimeError, (sipWasCreated(sw) ?
                         "wrapped C/C++ object of type %s has been deleted" :
                         "super-class __init__() of type %s was never called"),
-                Py_TYPE(sw)->tp_name);
+                sip_type_name(Py_TYPE((PyObject *)sw)));
         return -1;
     }
 
@@ -8904,11 +8934,11 @@ void *sip_api_force_convert_to_type(PyObject *pyObj, const sipTypeDef *td,
         if (sipTypeIsMapped(td))
             PyErr_Format(PyExc_TypeError,
                     "%s cannot be converted to a C/C++ %s in this context",
-                    Py_TYPE(pyObj)->tp_name, sipTypeName(td));
+                    sip_type_name(Py_TYPE(pyObj)), sipTypeName(td));
         else
             PyErr_Format(PyExc_TypeError,
                     "%s cannot be converted to %s.%s in this context",
-                    Py_TYPE(pyObj)->tp_name, sipNameOfModule(td->td_module),
+                    sip_type_name(Py_TYPE(pyObj)), sipNameOfModule(td->td_module),
                     sipPyNameOfContainer(&((const sipClassTypeDef *)td)->ctd_container, td));
 
         if (statep != NULL)
@@ -9242,8 +9272,8 @@ static PyTypeObject *sip_api_find_named_enum(const char *type)
  */
 void sipSaveMethod(sipPyMethod *pm, PyObject *meth)
 {
-    pm->mfunc = PyMethod_GET_FUNCTION(meth);
-    pm->mself = PyMethod_GET_SELF(meth);
+    pm->mfunc = sipMethod_Function(meth);
+    pm->mself = sipMethod_Self(meth);
 }
 
 
@@ -9597,7 +9627,7 @@ static void *findSlotInSlotList(sipPySlotDef *psd, sipPySlotType st)
  */
 static void *getPtrTypeDef(sipSimpleWrapper *self, const sipClassTypeDef **ctd)
 {
-    *ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE(self));
+    *ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE((PyObject *)self));
 
     return (sipNotInMap(self) ? NULL : sip_api_get_address(self));
 }
@@ -9758,7 +9788,8 @@ static PyObject *sipWrapperType_getattro(PyObject *self, PyObject *name)
     if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)self)) < 0)
         return NULL;
 
-    return PyType_Type.tp_getattro(self, name);
+    return ((getattrofunc)PyType_GetSlot(&PyType_Type, Py_tp_getattro))(self,
+            name);
 }
 
 
@@ -9771,7 +9802,7 @@ static int sipWrapperType_setattro(PyObject *self, PyObject *name,
     if (add_all_lazy_attrs(sipWrapperTypeTD((sipWrapperType *)self)) < 0)
         return -1;
 
-    return PyType_Type.tp_setattro(self, name, value);
+    return type_setattro(self, name, value);
 }
 
 
@@ -9791,7 +9822,7 @@ static PyObject *sipSimpleWrapper_new(sipWrapperType *wt, PyObject *args,
     {
         PyErr_Format(PyExc_TypeError,
                 "the %s type cannot be instantiated or sub-classed",
-                ((PyTypeObject *)wt)->tp_name);
+                sip_type_name((PyTypeObject *)wt));
 
         return NULL;
     }
@@ -9854,7 +9885,8 @@ static PyObject *sipSimpleWrapper_new(sipWrapperType *wt, PyObject *args,
     }
 
     /* Call the standard super-type new. */
-    return PyBaseObject_Type.tp_new((PyTypeObject *)wt, empty_tuple, NULL);
+    return ((newfunc)PyType_GetSlot(&PyBaseObject_Type, Py_tp_new))(
+            (PyTypeObject *)wt, empty_tuple, NULL);
 }
 
 
@@ -9867,7 +9899,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
     void *sipNew;
     int sipFlags, from_cpp = TRUE;
     sipWrapper *owner;
-    sipWrapperType *wt = (sipWrapperType *)Py_TYPE(self);
+    sipWrapperType *wt = (sipWrapperType *)Py_TYPE((PyObject *)self);
     sipTypeDef *td = sipWrapperTypeTD(wt);
     sipClassTypeDef *ctd = (sipClassTypeDef *)td;
     PyObject *unused = NULL;
@@ -9954,7 +9986,7 @@ static int sipSimpleWrapper_init(sipSimpleWrapper *self, PyObject *args,
         {
             /* This is the hack that means that C++ owns the new instance. */
             sipFlags |= SIP_CPP_HAS_REF;
-            Py_INCREF(self);
+            Py_INCREF((PyObject *)self);
             owner = NULL;
         }
 
@@ -10163,7 +10195,7 @@ static int sip_api_init_mixin(PyObject *self, PyObject *args, PyObject *kwds,
 {
     int rc;
     Py_ssize_t pos;
-    PyObject *unused, *mixin, *mixin_name, *key, *value;
+    PyObject *unused, *mixin, *mixin_name, *key, *value, *wt_dict, *self_dict;
     PyTypeObject *self_wt = sipTypeAsPyTypeObject(sipWrapperTypeTD((sipWrapperType *)Py_TYPE(self)));
     PyTypeObject *wt = sipTypeAsPyTypeObject(&ctd->ctd_base);
 
@@ -10207,12 +10239,15 @@ static int sip_api_init_mixin(PyObject *self, PyObject *args, PyObject *kwds,
         goto gc_mixin_name;
 
     /* Add the mixin's useful attributes to the main class. */
+    if ((wt_dict = sip_type_dict(wt)) == NULL || (self_dict = sip_type_dict(Py_TYPE(self))) == NULL)
+        goto gc_mixin_name;
+
     pos = 0;
 
-    while (PyDict_Next(wt->tp_dict, &pos, &key, &value))
+    while (PyDict_Next(wt_dict, &pos, &key, &value))
     {
         /* Don't replace existing values. */
-        if (PyDict_Contains(Py_TYPE(self)->tp_dict, key) != 0)
+        if (PyDict_Contains(self_dict, key) != 0)
             continue;
 
         /* Skip values with names that start with double underscore. */
@@ -10246,7 +10281,7 @@ static int sip_api_init_mixin(PyObject *self, PyObject *args, PyObject *kwds,
             Py_INCREF(value);
         }
 
-        rc = PyDict_SetItem(Py_TYPE(self)->tp_dict, key, value);
+        rc = PyDict_SetItem(self_dict, key, value);
 
         Py_DECREF(value);
 
@@ -10278,19 +10313,26 @@ gc_unused:
 static PyObject *next_in_mro(PyObject *self, PyObject *after)
 {
     Py_ssize_t i;
-    PyObject *mro;
+    PyObject *mro, *next;
 
-    mro = Py_TYPE(self)->tp_mro;
-    assert(PyTuple_Check(mro));
+    /*
+     * The MRO is owned by the type (which the instance keeps alive) so the
+     * item is effectively a borrowed reference.
+     */
+    mro = sip_type_mro(Py_TYPE(self));
+    assert(mro != NULL && PyTuple_Check(mro));
 
-    for (i = 0; i < PyTuple_GET_SIZE(mro); ++i)
-        if (PyTuple_GET_ITEM(mro, i) == after)
+    for (i = 0; i < PyTuple_Size(mro); ++i)
+        if (PyTuple_GetItem(mro, i) == after)
             break;
 
     /* Assert that we have found ourself and that we are not the last. */
-    assert(i + 1 < PyTuple_GET_SIZE(mro));
+    assert(i + 1 < PyTuple_Size(mro));
 
-    return PyTuple_GET_ITEM(mro, i + 1);
+    next = PyTuple_GetItem(mro, i + 1);
+    Py_DECREF(mro);
+
+    return next;
 }
 
 
@@ -10306,20 +10348,20 @@ static int super_init(PyObject *self, PyObject *args, PyObject *kwds,
     if ((init = PyObject_GetAttr(type, init_name)) == NULL)
         return -1;
 
-    if ((init_args = PyTuple_New(1 + PyTuple_GET_SIZE(args))) == NULL)
+    if ((init_args = PyTuple_New(1 + PyTuple_Size(args))) == NULL)
     {
         Py_DECREF(init);
         return -1;
     }
 
-    PyTuple_SET_ITEM(init_args, 0, self);
+    PyTuple_SetItem(init_args, 0, self);
     Py_INCREF(self);
 
-    for (i = 0; i < PyTuple_GET_SIZE(args); ++i)
+    for (i = 0; i < PyTuple_Size(args); ++i)
     {
-        PyObject *arg = PyTuple_GET_ITEM(args, i);
+        PyObject *arg = PyTuple_GetItem(args, i);
 
-        PyTuple_SET_ITEM(init_args, 1 + i, arg);
+        PyTuple_SetItem(init_args, 1 + i, arg);
         Py_INCREF(arg);
     }
 
@@ -10402,7 +10444,7 @@ static int sipSimpleWrapper_traverse(sipSimpleWrapper *self, visitproc visit,
     const sipClassTypeDef *ctd;
 
     /* Instances of heap types must visit their type. */
-    Py_VISIT(Py_TYPE(self));
+    Py_VISIT(Py_TYPE((PyObject *)self));
 
     /* Call any handwritten traverse code. */
     if ((ptr = getPtrTypeDef(self, &ctd)) != NULL)
@@ -10500,7 +10542,8 @@ static int sipSimpleWrapper_getbuffer(sipSimpleWrapper *self, Py_buffer *buf,
                 bd.bd_length, bd.bd_readonly, flags);
     }
 
-    return ctd->ctd_getbuffer((PyObject *)self, ptr, buf, flags);
+    return ((sipGetBufferFunc)ctd->ctd_getbuffer)((PyObject *)self, ptr, buf,
+            flags);
 }
 
 
@@ -10525,7 +10568,7 @@ static void sipSimpleWrapper_releasebuffer(sipSimpleWrapper *self,
         return;
     }
 
-    ctd->ctd_releasebuffer((PyObject *)self, ptr, buf);
+    ((sipReleaseBufferFunc)ctd->ctd_releasebuffer)((PyObject *)self, ptr, buf);
 }
 
 
@@ -10731,7 +10774,7 @@ static int sipSimpleWrapper_set_dict(sipSimpleWrapper *sw, PyObject *value,
     {
         PyErr_Format(PyExc_TypeError,
                 "__dict__ must be set to a dictionary, not a '%s'",
-                Py_TYPE(value)->tp_name);
+                sip_type_name(Py_TYPE(value)));
         return -1;
     }
 
@@ -10804,7 +10847,7 @@ static PyType_Spec sipSimpleWrapper_Spec = {
     "sip.simplewrapper",
     sizeof (sipSimpleWrapper),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
     sipSimpleWrapper_Slots
 };
 
@@ -10945,7 +10988,7 @@ static PyType_Spec sipWrapper_Spec = {
     "sip.wrapper",
     sizeof (sipWrapper),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
     sipWrapper_Slots
 };
 
@@ -11196,7 +11239,7 @@ static void set_py_slots(void **slot_funcs, sipPySlotDef *slots)
 static void forgetObject(sipSimpleWrapper *sw)
 {
     sipEventHandler *eh;
-    const sipClassTypeDef *ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE(sw));
+    const sipClassTypeDef *ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE((PyObject *)sw));
 
     /* Invoke any event handlers. */
     for (eh = event_handlers[sipEventCollectingWrapper]; eh != NULL; eh = eh->next)
@@ -11388,7 +11431,7 @@ static char sip_api_bytes_as_char(PyObject *obj)
     if (parseBytes_AsChar(obj, &ch) < 0)
     {
         PyErr_Format(PyExc_TypeError, "bytes of length 1 expected not '%s'",
-                Py_TYPE(obj)->tp_name);
+                sip_type_name(Py_TYPE(obj)));
 
         return '\0';
     }
@@ -11408,7 +11451,7 @@ static const char *sip_api_bytes_as_string(PyObject *obj)
     if (parseBytes_AsString(obj, &a) < 0)
     {
         PyErr_Format(PyExc_TypeError, "bytes expected not '%s'",
-                Py_TYPE(obj)->tp_name);
+                sip_type_name(Py_TYPE(obj)));
 
         return NULL;
     }
@@ -11440,7 +11483,7 @@ static int parseString_AsASCIIChar(PyObject *obj, char *ap)
     if (parseString_AsEncodedChar(PyUnicode_AsASCIIString(obj), obj, ap) < 0)
     {
         /* Use the exception set if it was an encoding error. */
-        if (!PyUnicode_Check(obj) || PyUnicode_GET_LENGTH(obj) != 1)
+        if (!PyUnicode_Check(obj) || PyUnicode_GetLength(obj) != 1)
             PyErr_SetString(PyExc_TypeError,
                     "bytes or ASCII string of length 1 expected");
 
@@ -11474,7 +11517,7 @@ static int parseString_AsLatin1Char(PyObject *obj, char *ap)
     if (parseString_AsEncodedChar(PyUnicode_AsLatin1String(obj), obj, ap) < 0)
     {
         /* Use the exception set if it was an encoding error. */
-        if (!PyUnicode_Check(obj) || PyUnicode_GET_LENGTH(obj) != 1)
+        if (!PyUnicode_Check(obj) || PyUnicode_GetLength(obj) != 1)
             PyErr_SetString(PyExc_TypeError,
                     "bytes or Latin-1 string of length 1 expected");
 
@@ -11508,7 +11551,7 @@ static int parseString_AsUTF8Char(PyObject *obj, char *ap)
     if (parseString_AsEncodedChar(PyUnicode_AsUTF8String(obj), obj, ap) < 0)
     {
         /* Use the exception set if it was an encoding error. */
-        if (!PyUnicode_Check(obj) || PyUnicode_GET_LENGTH(obj) != 1)
+        if (!PyUnicode_Check(obj) || PyUnicode_GetLength(obj) != 1)
             PyErr_SetString(PyExc_TypeError,
                     "bytes or UTF-8 string of length 1 expected");
 
@@ -11533,7 +11576,7 @@ static int parseString_AsEncodedChar(PyObject *bytes, PyObject *obj, char *ap)
         return parseBytes_AsChar(obj, ap);
     }
 
-    size = PyBytes_GET_SIZE(bytes);
+    size = PyBytes_Size(bytes);
 
     if (size != 1)
     {
@@ -11542,7 +11585,7 @@ static int parseString_AsEncodedChar(PyObject *bytes, PyObject *obj, char *ap)
     }
 
     if (ap != NULL)
-        *ap = *PyBytes_AS_STRING(bytes);
+        *ap = *PyBytes_AsString(bytes);
 
     Py_DECREF(bytes);
 
@@ -11566,7 +11609,7 @@ static const char *sip_api_string_as_ascii_string(PyObject **obj)
         if (!PyUnicode_Check(s))
             PyErr_Format(PyExc_TypeError,
                     "bytes or ASCII string expected not '%s'",
-                    Py_TYPE(s)->tp_name);
+                    sip_type_name(Py_TYPE(s)));
 
         return NULL;
     }
@@ -11601,7 +11644,7 @@ static const char *sip_api_string_as_latin1_string(PyObject **obj)
         if (!PyUnicode_Check(s))
             PyErr_Format(PyExc_TypeError,
                     "bytes or Latin-1 string expected not '%s'",
-                    Py_TYPE(s)->tp_name);
+                    sip_type_name(Py_TYPE(s)));
 
         return NULL;
     }
@@ -11636,7 +11679,7 @@ static const char *sip_api_string_as_utf8_string(PyObject **obj)
         if (!PyUnicode_Check(s))
             PyErr_Format(PyExc_TypeError,
                     "bytes or UTF-8 string expected not '%s'",
-                    Py_TYPE(s)->tp_name);
+                    sip_type_name(Py_TYPE(s)));
 
         return NULL;
     }
@@ -11664,7 +11707,7 @@ static PyObject *parseString_AsEncodedString(PyObject *bytes, PyObject *obj,
 {
     if (bytes != NULL)
     {
-        *ap = PyBytes_AS_STRING(bytes);
+        *ap = PyBytes_AsString(bytes);
 
         return bytes;
     }
@@ -11700,8 +11743,8 @@ static int parseBytes_AsCharArray(PyObject *obj, const char **ap,
     }
     else if (PyBytes_Check(obj))
     {
-        a = PyBytes_AS_STRING(obj);
-        asz = PyBytes_GET_SIZE(obj);
+        a = PyBytes_AsString(obj);
+        asz = PyBytes_Size(obj);
     }
     else
     {
@@ -11736,8 +11779,8 @@ static int parseBytes_AsChar(PyObject *obj, char *ap)
 
     if (PyBytes_Check(obj))
     {
-        chp = PyBytes_AS_STRING(obj);
-        sz = PyBytes_GET_SIZE(obj);
+        chp = PyBytes_AsString(obj);
+        sz = PyBytes_Size(obj);
     }
     else
     {
@@ -11791,7 +11834,7 @@ static wchar_t sip_api_unicode_as_wchar(PyObject *obj)
     if (parseWChar(obj, &ch) < 0)
     {
         PyErr_Format(PyExc_ValueError,
-                "string of length 1 expected, not %s", Py_TYPE(obj)->tp_name);
+                "string of length 1 expected, not %s", sip_type_name(Py_TYPE(obj)));
 
         return L'\0';
     }
@@ -11810,7 +11853,7 @@ static wchar_t *sip_api_unicode_as_wstring(PyObject *obj)
     if (parseWCharString(obj, &p) < 0)
     {
         PyErr_Format(PyExc_ValueError,
-                "string expected, not %s", Py_TYPE(obj)->tp_name);
+                "string expected, not %s", sip_type_name(Py_TYPE(obj)));
 
         return NULL;
     }
@@ -11861,7 +11904,7 @@ static int convertToWCharArray(PyObject *obj, wchar_t **ap, Py_ssize_t *aszp)
     Py_ssize_t ulen;
     wchar_t *wc;
 
-    ulen = PyUnicode_GET_LENGTH(obj);
+    ulen = PyUnicode_GetLength(obj);
 
     if ((wc = sip_api_malloc(ulen * sizeof (wchar_t))) == NULL)
         return -1;
@@ -11908,7 +11951,7 @@ static int parseWChar(PyObject *obj, wchar_t *ap)
  */
 static int convertToWChar(PyObject *obj, wchar_t *ap)
 {
-    if (PyUnicode_GET_LENGTH(obj) != 1)
+    if (PyUnicode_GetLength(obj) != 1)
         return -1;
 
     if (PyUnicode_AsWideChar(obj, ap, 1) != 1)
@@ -11955,7 +11998,7 @@ static int convertToWCharString(PyObject *obj, wchar_t **ap)
     Py_ssize_t ulen;
     wchar_t *wc;
 
-    ulen = PyUnicode_GET_LENGTH(obj);
+    ulen = PyUnicode_GetLength(obj);
 
     if ((wc = sip_api_malloc((ulen + 1) * sizeof (wchar_t))) == NULL)
         return -1;
@@ -12050,7 +12093,7 @@ static PyObject *sipEnumType_getattro(PyObject *self, PyObject *name)
     PyErr_Clear();
 
     /* Get the member name. */
-    if ((name_str = PyUnicode_AsUTF8(name)) == NULL)
+    if ((name_str = PyUnicode_AsUTF8AndSize(name, NULL)) == NULL)
         return NULL;
 
     etd = (sipEnumTypeDef *)sipGetEnumTypeData((PyTypeObject *)self)->type;
@@ -12252,7 +12295,7 @@ static PyObject *enableAutoconversion(PyObject *self, PyObject *args)
         if (!sipTypeIsClass(td) || ((sipClassTypeDef *)td)->ctd_cfrom == NULL)
         {
             PyErr_Format(PyExc_TypeError,
-                    "%s is not a wrapped class that supports optional auto-conversion", ((PyTypeObject *)wt)->tp_name);
+                    "%s is not a wrapped class that supports optional auto-conversion", sip_type_name((PyTypeObject *)wt));
 
             return NULL;
         }
@@ -12402,13 +12445,13 @@ static const char *sip_api_py_type_name(const PyTypeObject *py_type)
  */
 static int sip_api_get_method(PyObject *obj, sipMethodDef *method)
 {
-    if (!PyMethod_Check(obj))
+    if (!sipMethod_Check(obj))
         return FALSE;
 
     if (method != NULL)
     {
-        method->pm_self = PyMethod_GET_SELF(obj);
-        method->pm_function = PyMethod_GET_FUNCTION(obj);
+        method->pm_self = sipMethod_Self(obj);
+        method->pm_function = sipMethod_Function(obj);
     }
 
     return TRUE;
@@ -12420,7 +12463,7 @@ static int sip_api_get_method(PyObject *obj, sipMethodDef *method)
  */
 static PyObject *sip_api_from_method(const sipMethodDef *method)
 {
-    return PyMethod_New(method->pm_function, method->pm_self);
+    return sipMethod_New(method->pm_function, method->pm_self);
 }
 
 
@@ -12435,8 +12478,13 @@ static int sip_api_get_c_function(PyObject *obj, sipCFunctionDef *c_function)
 
     if (c_function != NULL)
     {
-        c_function->cf_function = ((PyCFunctionObject *)obj)->m_ml;
-        c_function->cf_self = PyCFunction_GET_SELF(obj);
+        /*
+         * Note that, because the original PyMethodDef isn't accessible from
+         * the limited API, any exception here can only be reported as a
+         * missing definition.
+         */
+        c_function->cf_function = sipCFunction_Def(obj);
+        c_function->cf_self = PyCFunction_GetSelf(obj);
     }
 
     return TRUE;
@@ -12444,21 +12492,127 @@ static int sip_api_get_c_function(PyObject *obj, sipCFunctionDef *c_function)
 
 
 /*
+ * The datetime C API (PyDateTimeAPI and the PyDateTime_* macros that read the
+ * private fields of the objects) is not part of the limited API.  The same
+ * operations are done using the types of the datetime module and their public
+ * attributes and constructors.  The types are imported when first needed.
+ */
+static PyObject *datetime_date_type = NULL;
+static PyObject *datetime_datetime_type = NULL;
+static PyObject *datetime_time_type = NULL;
+
+
+/*
+ * Import the datetime types if not already done.
+ */
+static int import_datetime_types(void)
+{
+    if (datetime_date_type != NULL)
+        return 0;
+
+    if ((datetime_date_type = import_module_attr("datetime", "date")) == NULL)
+        return -1;
+
+    if ((datetime_datetime_type = import_module_attr("datetime", "datetime")) == NULL)
+        return -1;
+
+    if ((datetime_time_type = import_module_attr("datetime", "time")) == NULL)
+        return -1;
+
+    return 0;
+}
+
+
+/*
+ * Get an integer attribute of a datetime object.
+ */
+static int datetime_field(PyObject *obj, const char *name, int *field)
+{
+    PyObject *value;
+    long v;
+
+    if ((value = PyObject_GetAttrString(obj, name)) == NULL)
+        return -1;
+
+    v = PyLong_AsLong(value);
+    Py_DECREF(value);
+
+    if (v == -1 && PyErr_Occurred())
+        return -1;
+
+    *field = (int)v;
+
+    return 0;
+}
+
+
+/*
+ * Get the date fields of a date or datetime object.
+ */
+static int get_date_fields(PyObject *obj, sipDateDef *date)
+{
+    if (datetime_field(obj, "year", &date->pd_year) < 0)
+        return -1;
+
+    if (datetime_field(obj, "month", &date->pd_month) < 0)
+        return -1;
+
+    if (datetime_field(obj, "day", &date->pd_day) < 0)
+        return -1;
+
+    return 0;
+}
+
+
+/*
+ * Get the time fields of a time or datetime object.
+ */
+static int get_time_fields(PyObject *obj, sipTimeDef *time)
+{
+    if (datetime_field(obj, "hour", &time->pt_hour) < 0)
+        return -1;
+
+    if (datetime_field(obj, "minute", &time->pt_minute) < 0)
+        return -1;
+
+    if (datetime_field(obj, "second", &time->pt_second) < 0)
+        return -1;
+
+    if (datetime_field(obj, "microsecond", &time->pt_microsecond) < 0)
+        return -1;
+
+    return 0;
+}
+
+
+/*
  * Check an object is a date and return TRUE and its component parts if it is.
+ * As with the full API this cannot report an error, so any (unexpected) error
+ * is reported as the object not being a date.
  */
 static int sip_api_get_date(PyObject *obj, sipDateDef *date)
 {
-    if (!PyDateTimeAPI)
-        PyDateTime_IMPORT;
+    int rc;
 
-    if (!PyDate_Check(obj))
-        return FALSE;
-
-    if (date != NULL)
+    if (import_datetime_types() < 0)
     {
-        date->pd_year = PyDateTime_GET_YEAR(obj);
-        date->pd_month = PyDateTime_GET_MONTH(obj);
-        date->pd_day = PyDateTime_GET_DAY(obj);
+        PyErr_Clear();
+        return FALSE;
+    }
+
+    /* This is PyDate_Check(), ie. it includes datetime objects. */
+    if ((rc = PyObject_IsInstance(obj, datetime_date_type)) <= 0)
+    {
+        if (rc < 0)
+            PyErr_Clear();
+
+        return FALSE;
+    }
+
+    if (date != NULL && get_date_fields(obj, date) < 0)
+    {
+        PyErr_Clear();
+        return FALSE;
     }
 
     return TRUE;
@@ -12470,10 +12624,11 @@ static int sip_api_get_date(PyObject *obj, sipDateDef *date)
  */
 static PyObject *sip_api_from_date(const sipDateDef *date)
 {
-    if (!PyDateTimeAPI)
-        PyDateTime_IMPORT;
+    if (import_datetime_types() < 0)
+        return NULL;
 
-    return PyDate_FromDate(date->pd_year, date->pd_month, date->pd_day);
+    return PyObject_CallFunction(datetime_date_type, "iii", date->pd_year,
+            date->pd_month, date->pd_day);
 }
 
 
@@ -12484,25 +12639,32 @@ static PyObject *sip_api_from_date(const sipDateDef *date)
 static int sip_api_get_datetime(PyObject *obj, sipDateDef *date,
         sipTimeDef *time)
 {
-    if (!PyDateTimeAPI)
-        PyDateTime_IMPORT;
+    int rc;
 
-    if (!PyDateTime_Check(obj))
-        return FALSE;
-
-    if (date != NULL)
+    if (import_datetime_types() < 0)
     {
-        date->pd_year = PyDateTime_GET_YEAR(obj);
-        date->pd_month = PyDateTime_GET_MONTH(obj);
-        date->pd_day = PyDateTime_GET_DAY(obj);
+        PyErr_Clear();
+        return FALSE;
     }
 
-    if (time != NULL)
+    if ((rc = PyObject_IsInstance(obj, datetime_datetime_type)) <= 0)
     {
-        time->pt_hour = PyDateTime_DATE_GET_HOUR(obj);
-        time->pt_minute = PyDateTime_DATE_GET_MINUTE(obj);
-        time->pt_second = PyDateTime_DATE_GET_SECOND(obj);
-        time->pt_microsecond = PyDateTime_DATE_GET_MICROSECOND(obj);
+        if (rc < 0)
+            PyErr_Clear();
+
+        return FALSE;
+    }
+
+    if (date != NULL && get_date_fields(obj, date) < 0)
+    {
+        PyErr_Clear();
+        return FALSE;
+    }
+
+    if (time != NULL && get_time_fields(obj, time) < 0)
+    {
+        PyErr_Clear();
+        return FALSE;
     }
 
     return TRUE;
@@ -12515,12 +12677,12 @@ static int sip_api_get_datetime(PyObject *obj, sipDateDef *date,
 static PyObject *sip_api_from_datetime(const sipDateDef *date,
         const sipTimeDef *time)
 {
-    if (!PyDateTimeAPI)
-        PyDateTime_IMPORT;
+    if (import_datetime_types() < 0)
+        return NULL;
 
-    return PyDateTime_FromDateAndTime(date->pd_year, date->pd_month,
-            date->pd_day, time->pt_hour, time->pt_minute, time->pt_second,
-            time->pt_microsecond);
+    return PyObject_CallFunction(datetime_datetime_type, "iiiiiii",
+            date->pd_year, date->pd_month, date->pd_day, time->pt_hour,
+            time->pt_minute, time->pt_second, time->pt_microsecond);
 }
 
 
@@ -12529,18 +12691,26 @@ static PyObject *sip_api_from_datetime(const sipDateDef *date,
  */
 static int sip_api_get_time(PyObject *obj, sipTimeDef *time)
 {
-    if (!PyDateTimeAPI)
-        PyDateTime_IMPORT;
+    int rc;
 
-    if (!PyTime_Check(obj))
-        return FALSE;
-
-    if (time != NULL)
+    if (import_datetime_types() < 0)
     {
-        time->pt_hour = PyDateTime_TIME_GET_HOUR(obj);
-        time->pt_minute = PyDateTime_TIME_GET_MINUTE(obj);
-        time->pt_second = PyDateTime_TIME_GET_SECOND(obj);
-        time->pt_microsecond = PyDateTime_TIME_GET_MICROSECOND(obj);
+        PyErr_Clear();
+        return FALSE;
+    }
+
+    if ((rc = PyObject_IsInstance(obj, datetime_time_type)) <= 0)
+    {
+        if (rc < 0)
+            PyErr_Clear();
+
+        return FALSE;
+    }
+
+    if (time != NULL && get_time_fields(obj, time) < 0)
+    {
+        PyErr_Clear();
+        return FALSE;
     }
 
     return TRUE;
@@ -12552,11 +12722,11 @@ static int sip_api_get_time(PyObject *obj, sipTimeDef *time)
  */
 static PyObject *sip_api_from_time(const sipTimeDef *time)
 {
-    if (!PyDateTimeAPI)
-        PyDateTime_IMPORT;
+    if (import_datetime_types() < 0)
+        return NULL;
 
-    return PyTime_FromTime(time->pt_hour, time->pt_minute, time->pt_second,
-            time->pt_microsecond);
+    return PyObject_CallFunction(datetime_time_type, "iiii", time->pt_hour,
+            time->pt_minute, time->pt_second, time->pt_microsecond);
 }
 
 
@@ -12584,14 +12754,24 @@ static struct _frame *sip_api_get_frame(int depth)
 
     while (frame != NULL && depth > 0)
     {
-#if PY_VERSION_HEX < 0x03090000
-        frame = frame->f_back;
-#else
-        frame = PyFrame_GetBack(frame);
+        /*
+         * PyFrame_GetBack() is not part of the limited API.  The f_back
+         * attribute is implemented by it and returns the same (cached) frame
+         * object.
+         */
+        PyObject *back = PyObject_GetAttrString((PyObject *)frame, "f_back");
 
-        /* Historically we return a borrowed reference. */
-        Py_XDECREF(frame);
-#endif
+        if (back == NULL)
+            PyErr_Clear();
+
+        frame = (back == NULL || back == Py_None) ? NULL : (struct _frame *)back;
+
+        /*
+         * Historically we return a borrowed reference.  The frame is kept
+         * alive by the frame that is executing.
+         */
+        Py_XDECREF(back);
+
         --depth;
     }
 
@@ -12639,17 +12819,93 @@ static int sip_api_check_plugin_for_type(const sipTypeDef *td,
 
 
 /*
- * Create a new Unicode object and return the character size and buffer.
+ * The Unicode API (sipUnicodeNew(), sipUnicodeWrite() and sipUnicodeData()).
+ *
+ * ABI3 MIGRATION STATUS (see ABI3_MIGRATION.md, D7): CANDIDATE, NOT SETTLED.
+ * The full API implementation exposed PEP 393 storage (PyUnicode_New(),
+ * PyUnicode_KIND(), PyUnicode_DATA(), PyUnicode_WRITE()), none of which is
+ * part of the limited API.  No PEP 393 storage pointer is exposed here.
+ */
+
+
+/*
+ * Create a new Unicode object of a given length that can hold characters up to
+ * maxchar, and return the opaque character kind and handle that must be passed
+ * to sip_api_unicode_write() to set its contents.
+ *
+ * PyUnicode_New() is not part of the limited API.  The object is created by
+ * decoding a UTF-32 buffer in which every character is maxchar, so that the
+ * string is created with the representation PyUnicode_New(len, maxchar) would
+ * have used.  CPython returns shared singletons for strings of length 1 with a
+ * character below 256, and PyUnicode_WriteChar() (which is part of the limited
+ * API) requires a string that isn't shared, so a string of length 1 is created
+ * by resizing a string of length 2.  The handle is the object itself.
  */
 static PyObject *sip_api_unicode_new(Py_ssize_t len, unsigned maxchar,
         int *kind, void **data)
 {
     PyObject *obj;
 
-    if ((obj = PyUnicode_New(len, maxchar)) != NULL)
+    /* These are the checks made by PyUnicode_New(). */
+    if (maxchar > 0x10ffff)
     {
-        *kind = PyUnicode_KIND(obj);
-        *data = PyUnicode_DATA(obj);
+        PyErr_SetString(PyExc_SystemError,
+                "invalid maximum character passed to PyUnicode_New");
+        return NULL;
+    }
+
+    if (len < 0)
+    {
+        PyErr_SetString(PyExc_SystemError,
+                "Negative size passed to PyUnicode_New");
+        return NULL;
+    }
+
+    if (len == 0)
+    {
+        /* PyUnicode_New() also returns the empty string singleton. */
+        obj = PyUnicode_FromStringAndSize("", 0);
+    }
+    else
+    {
+        Py_ssize_t nr_chars = (len < 2 ? 2 : len), i;
+        Py_UCS4 *seed;
+        int byteorder;
+        union {
+            Py_UCS4 u;
+            unsigned char c[sizeof (Py_UCS4)];
+        } endian;
+
+        if ((seed = (Py_UCS4 *)PyMem_Malloc(nr_chars * sizeof (Py_UCS4))) == NULL)
+        {
+            PyErr_NoMemory();
+            return NULL;
+        }
+
+        for (i = 0; i < nr_chars; ++i)
+            seed[i] = maxchar;
+
+        /*
+         * Use an explicit native byte order so that a seed character of
+         * U+FEFF isn't treated as a byte order mark.
+         */
+        endian.u = 1;
+        byteorder = (endian.c[0] == 1) ? -1 : 1;
+
+        obj = PyUnicode_DecodeUTF32((const char *)seed,
+                nr_chars * sizeof (Py_UCS4), "surrogatepass", &byteorder);
+
+        PyMem_Free(seed);
+
+        if (obj != NULL && len == 1 && PyUnicode_Resize(&obj, 1) < 0)
+            obj = NULL;
+    }
+
+    if (obj != NULL)
+    {
+        /* The kinds are those that PyUnicode_New() would have used. */
+        *kind = (maxchar < 0x100 ? 1 : (maxchar < 0x10000 ? 2 : 4));
+        *data = obj;
     }
 
     return obj;
@@ -12657,54 +12913,122 @@ static PyObject *sip_api_unicode_new(Py_ssize_t len, unsigned maxchar,
 
 
 /*
- * Update a new Unicode object with a new character.
+ * Update a new Unicode object with a new character.  data is the handle
+ * returned by sip_api_unicode_new().  A character greater than the maxchar
+ * the object was created with is reported as an exception by
+ * PyUnicode_WriteChar() (the full API implementation silently stored a
+ * truncated value).
  */
 static void sip_api_unicode_write(int kind, void *data, int index,
         unsigned value)
 {
-    PyUnicode_WRITE(kind, data, index, value);
+    (void)kind;
+
+    PyUnicode_WriteChar((PyObject *)data, index, value);
 }
+
+
+/*
+ * The thread specific key of the buffer returned by sip_api_unicode_data().
+ */
+static Py_tss_t *unicode_data_key = NULL;
 
 
 /*
  * Get the address of the contents of a Unicode object, the character size and
  * the length.
+ *
+ * The full API implementation returned the address of the object's own PEP
+ * 393 storage.  That is not available from the limited API, so a copy with the
+ * same character size (1 for Latin-1, 2 for UCS-2, 4 for UCS-4) is made in a
+ * buffer owned by SIP.  The buffer remains valid until the next call to this
+ * function from the same thread (rather than for the lifetime of the object).
+ * This is UNRESOLVED (D7): it is sufficient for the audited PyQt5 caller,
+ * which copies the data immediately.
  */
 static void *sip_api_unicode_data(PyObject *obj, int *char_size,
         Py_ssize_t *len)
 {
-    void *data;
+    Py_UCS4 *ucs4, maxchar;
+    Py_ssize_t length, i;
+    void *prev;
 
     /* Assume there will be an error. */
     *char_size = -1;
 
-    if (PyUnicode_READY(obj) < 0)
-        return NULL;
-
-    *len = PyUnicode_GET_LENGTH(obj);
-
-    switch (PyUnicode_KIND(obj))
+    if (unicode_data_key == NULL)
     {
-    case PyUnicode_1BYTE_KIND:
-        *char_size = 1;
-        data = PyUnicode_1BYTE_DATA(obj);
-        break;
+        if ((unicode_data_key = PyThread_tss_alloc()) == NULL)
+        {
+            PyErr_NoMemory();
+            return NULL;
+        }
 
-    case PyUnicode_2BYTE_KIND:
-        *char_size = 2;
-        data = PyUnicode_2BYTE_DATA(obj);
-        break;
-
-    case PyUnicode_4BYTE_KIND:
-        *char_size = 4;
-        data = PyUnicode_4BYTE_DATA(obj);
-        break;
-
-    default:
-        data = NULL;
+        if (PyThread_tss_create(unicode_data_key) != 0)
+        {
+            PyThread_tss_free(unicode_data_key);
+            unicode_data_key = NULL;
+            PyErr_NoMemory();
+            return NULL;
+        }
     }
 
-    return data;
+    if ((length = PyUnicode_GetLength(obj)) < 0)
+        return NULL;
+
+    if ((ucs4 = PyUnicode_AsUCS4Copy(obj)) == NULL)
+        return NULL;
+
+    maxchar = 0;
+
+    for (i = 0; i < length; ++i)
+        if (maxchar < ucs4[i])
+            maxchar = ucs4[i];
+
+    /*
+     * Narrow the copy in place.  Each narrower element is written at or below
+     * the address of the wider element it comes from, which has therefore
+     * already been read.
+     */
+    if (maxchar < 0x100)
+    {
+        unsigned char *ucs1 = (unsigned char *)ucs4;
+
+        for (i = 0; i < length; ++i)
+            ucs1[i] = (unsigned char)ucs4[i];
+
+        *char_size = 1;
+    }
+    else if (maxchar < 0x10000)
+    {
+        Py_UCS2 *ucs2 = (Py_UCS2 *)ucs4;
+
+        for (i = 0; i < length; ++i)
+            ucs2[i] = (Py_UCS2)ucs4[i];
+
+        *char_size = 2;
+    }
+    else
+    {
+        *char_size = 4;
+    }
+
+    /* Replace any previous buffer of this thread. */
+    prev = PyThread_tss_get(unicode_data_key);
+
+    if (PyThread_tss_set(unicode_data_key, ucs4) != 0)
+    {
+        PyMem_Free(ucs4);
+        *char_size = -1;
+        PyErr_NoMemory();
+        return NULL;
+    }
+
+    PyMem_Free(prev);
+
+    *len = length;
+
+    return ucs4;
 }
 
 
@@ -12873,7 +13197,11 @@ static int importExceptions(sipExportedModuleDef *client,
         {
             while (*exc != NULL)
             {
-                if (strcmp(((PyTypeObject *)(*exc))->tp_name, name) == 0)
+                /*
+                 * Exceptions are created by PyErr_NewException() so their
+                 * tp_name is their (short) __name__.
+                 */
+                if (strcmp(sip_type_name((PyTypeObject *)*exc), name) == 0)
                 {
                     exception = *exc;
                     break;
@@ -12975,12 +13303,37 @@ static int sip_api_enable_gc(int enable)
 
 
 /*
- * A thin wrapper around PyObject_Print() usually used when debugging with the
- * limited API.
+ * The equivalent of PyObject_Print(o, stdout, 0) (which isn't part of the
+ * limited API) usually used when debugging with the limited API.  This
+ * follows the CPython implementation: the UTF-8 encoded repr() is written and
+ * any error (including a stream error) is left as the current exception.
  */
 static void sip_api_print_object(PyObject *o)
 {
-    PyObject_Print(o, stdout, 0);
+    PyObject *s;
+    const char *t;
+    Py_ssize_t len;
+
+    if (PyErr_CheckSignals() < 0)
+        return;
+
+    clearerr(stdout);
+
+    if ((s = PyObject_Repr(o)) == NULL)
+        return;
+
+    if ((t = PyUnicode_AsUTF8AndSize(s, &len)) != NULL)
+    {
+        fwrite(t, 1, len, stdout);
+
+        if (ferror(stdout))
+        {
+            PyErr_SetFromErrno(PyExc_OSError);
+            clearerr(stdout);
+        }
+    }
+
+    Py_DECREF(s);
 }
 
 
@@ -13077,24 +13430,78 @@ static PyObject *get_qualname(const sipTypeDef *td, PyObject *name)
     /* Get the type that is the scope. */
     scope_type = sipTypeAsPyTypeObject(td);
 
-    return PyUnicode_FromFormat("%U.%U",
-            ((PyHeapTypeObject *)scope_type)->ht_qualname, name);
+    PyObject *scope_qualname, *qualname;
+
+    if ((scope_qualname = PyType_GetQualName(scope_type)) == NULL)
+        return NULL;
+
+    qualname = PyUnicode_FromFormat("%U.%U", scope_qualname, name);
+    Py_DECREF(scope_qualname);
+
+    return qualname;
 }
 
 
 /*
- * Return the name of a type as tp_name would provide it in the full API.  For
- * heap types this is the UTF-8 representation of __name__, which is owned by
- * the type (type.__new__() and the __name__ setter make tp_name point to the
- * same data).  For static types tp_name is reconstructed from __module__ and
- * __name__ and cached for the lifetime of the interpreter (static types are
- * never deallocated).  Any exception that was pending on entry is preserved.
+ * Return the canonical tp_name of one of the module's own implementation
+ * types or NULL if the type is not one of them.  These are immutable types
+ * created from type specifications whose names are the tp_names of the static
+ * types they replace, so their identity is held here rather than derived from
+ * Python level attributes.
+ */
+static const char *sip_impl_type_name(PyTypeObject *py_type)
+{
+    static const struct {
+        PyTypeObject **type;
+        const PyType_Spec *spec;
+    } impl_types[] = {
+        {&sipWrapperType_Type, &sipWrapperType_Spec},
+        {&sipSimpleWrapper_Type, &sipSimpleWrapper_Spec},
+        {&sipWrapper_Type, &sipWrapper_Spec},
+        {&sipEnumType_Type, &sipEnumType_Spec},
+        {&sipMethodDescr_Type, &sipMethodDescr_Spec},
+        {&sipVariableDescr_Type, &sipVariableDescr_Spec},
+        {&sipVoidPtr_Type, &sipVoidPtr_Spec},
+        {&sipArray_Type, &sipArray_Spec},
+        {NULL, NULL}
+    };
+
+    int i;
+
+    for (i = 0; impl_types[i].type != NULL; ++i)
+        if (*impl_types[i].type == py_type)
+            return impl_types[i].spec->name;
+
+    return NULL;
+}
+
+
+/*
+ * Return the name of a type as tp_name would provide it in the full API.
+ *
+ * - The module's own implementation types: their canonical name (see
+ *   sip_impl_type_name()).
+ * - Other heap types: the UTF-8 representation of __name__, which is owned by
+ *   the type.  For types created by type.__new__() (which includes all
+ *   Python classes and exceptions created by PyErr_NewException()) and the
+ *   generated types, tp_name points to exactly this data and tracks
+ *   assignments to __name__.  (For heap types created by other extensions
+ *   from a dotted PyType_Spec.name the full tp_name cannot be read using the
+ *   limited API and the short name is returned.)
+ * - Static types: tp_name is immutable and its parts are exactly what
+ *   __module__ and __name__ return, so it is rebuilt from them and cached for
+ *   the lifetime of the interpreter (static types are never deallocated).
+ *
+ * Any exception that was pending on entry is preserved.
  */
 const char *sip_type_name(PyTypeObject *py_type)
 {
     static PyObject *static_type_names = NULL;
     PyObject *saved_exc, *name;
-    const char *name_s = NULL;
+    const char *name_s;
+
+    if ((name_s = sip_impl_type_name(py_type)) != NULL)
+        return name_s;
 
     saved_exc = PyErr_GetRaisedException();
 
@@ -13164,6 +13571,226 @@ const char *sip_type_name(PyTypeObject *py_type)
 
 
 /*
+ * The types of objects whose C API is not part of the limited API.  They are
+ * obtained from the types module when the module is initialised.
+ */
+static PyTypeObject *sipMethodType = NULL;      /* types.MethodType */
+static PyTypeObject *sipFunctionType = NULL;    /* types.FunctionType */
+
+
+/*
+ * Initialise the object types that are used instead of the full API.
+ */
+int sip_init_object_types(void)
+{
+    if ((sipMethodType = (PyTypeObject *)import_module_attr("types", "MethodType")) == NULL)
+        return -1;
+
+    if ((sipFunctionType = (PyTypeObject *)import_module_attr("types", "FunctionType")) == NULL)
+        return -1;
+
+    return 0;
+}
+
+
+/*
+ * The equivalent of PyMethod_Check().
+ */
+int sipMethod_Check(PyObject *obj)
+{
+    return Py_IS_TYPE(obj, sipMethodType);
+}
+
+
+/*
+ * The equivalent of PyFunction_Check().
+ */
+int sipFunction_Check(PyObject *obj)
+{
+    return Py_IS_TYPE(obj, sipFunctionType);
+}
+
+
+/*
+ * Return a borrowed reference to a bound method attribute.  The attribute is
+ * held by the method object so the reference remains valid for as long as the
+ * method does.
+ */
+static PyObject *method_attr(PyObject *meth, const char *name)
+{
+    PyObject *attr = PyObject_GetAttrString(meth, name);
+
+    Py_XDECREF(attr);
+
+    return attr;
+}
+
+
+/*
+ * The equivalent of PyMethod_GET_FUNCTION() (a borrowed reference).
+ */
+PyObject *sipMethod_Function(PyObject *meth)
+{
+    return method_attr(meth, "__func__");
+}
+
+
+/*
+ * The equivalent of PyMethod_GET_SELF() (a borrowed reference).
+ */
+PyObject *sipMethod_Self(PyObject *meth)
+{
+    return method_attr(meth, "__self__");
+}
+
+
+/*
+ * The equivalent of PyMethod_New().
+ */
+PyObject *sipMethod_New(PyObject *func, PyObject *self)
+{
+    return PyObject_CallFunctionObjArgs((PyObject *)sipMethodType, func, self,
+            NULL);
+}
+
+
+/*
+ * Return the PyMethodDef of a builtin function (or method).  The limited API
+ * does not expose the PyMethodDef that CPython holds, so an equivalent one is
+ * reconstructed from the Stable ABI accessors and the function's Python
+ * attributes:
+ *
+ *   ml_name   __name__
+ *   ml_meth   PyCFunction_GetFunction()
+ *   ml_flags  PyCFunction_GetFlags()
+ *   ml_doc    CPython splits ml_doc into __text_signature__ and __doc__ (see
+ *             _PyType_GetDocFromInternalDoc() and
+ *             _PyType_GetTextSignatureFromInternalDoc()), so it is rebuilt
+ *             as "<name><signature>\n--\n\n<doc>" if there is a signature,
+ *             otherwise it is __doc__ (or NULL if that is None).
+ *
+ * The definitions are immutable descriptions of the function (the bound self
+ * is obtained separately with PyCFunction_GetSelf()) and are cached, keyed by
+ * all four fields, for the lifetime of the interpreter so that a returned
+ * pointer remains valid wherever the original could have been used.
+ */
+PyMethodDef *sipCFunction_Def(PyObject *cfunc)
+{
+    static PyObject *defs = NULL;
+    PyObject *name_obj = NULL, *sig_obj = NULL, *doc_obj = NULL;
+    PyObject *ml_doc_obj = NULL, *key = NULL, *capsule;
+    PyMethodDef *pmd = NULL;
+    PyCFunction meth;
+    int flags;
+
+    if (defs == NULL && (defs = PyDict_New()) == NULL)
+        return NULL;
+
+    if ((meth = PyCFunction_GetFunction(cfunc)) == NULL && PyErr_Occurred())
+        return NULL;
+
+    if ((flags = PyCFunction_GetFlags(cfunc)) == -1 && PyErr_Occurred())
+        return NULL;
+
+    if ((name_obj = PyObject_GetAttrString(cfunc, "__name__")) == NULL)
+        goto done;
+
+    if ((sig_obj = PyObject_GetAttrString(cfunc, "__text_signature__")) == NULL)
+        goto done;
+
+    if ((doc_obj = PyObject_GetAttrString(cfunc, "__doc__")) == NULL)
+        goto done;
+
+    if (sig_obj != Py_None)
+    {
+        /* A signature with an empty remainder gives a __doc__ of None. */
+        if (doc_obj == Py_None)
+            ml_doc_obj = PyUnicode_FromFormat("%U%U\n--\n\n", name_obj,
+                    sig_obj);
+        else
+            ml_doc_obj = PyUnicode_FromFormat("%U%U\n--\n\n%U", name_obj,
+                    sig_obj, doc_obj);
+    }
+    else
+        ml_doc_obj = Py_NewRef(doc_obj);
+
+    if (ml_doc_obj == NULL)
+        goto done;
+
+    if ((key = Py_BuildValue("(NiOO)", PyLong_FromVoidPtr((void *)meth), flags, name_obj, ml_doc_obj)) == NULL)
+        goto done;
+
+    if ((capsule = PyDict_GetItemWithError(defs, key)) != NULL)
+    {
+        pmd = (PyMethodDef *)PyCapsule_GetPointer(capsule, NULL);
+    }
+    else if (!PyErr_Occurred())
+    {
+        const char *name_s, *doc_s = NULL;
+        char *name_copy, *doc_copy = NULL;
+
+        if ((name_s = PyUnicode_AsUTF8AndSize(name_obj, NULL)) == NULL)
+            goto done;
+
+        if (ml_doc_obj != Py_None && (doc_s = PyUnicode_AsUTF8AndSize(ml_doc_obj, NULL)) == NULL)
+            goto done;
+
+        if ((pmd = (PyMethodDef *)sip_api_malloc(sizeof (PyMethodDef))) == NULL)
+            goto done;
+
+        if ((name_copy = (char *)sip_api_malloc(strlen(name_s) + 1)) == NULL)
+        {
+            sip_api_free(pmd);
+            pmd = NULL;
+            goto done;
+        }
+
+        strcpy(name_copy, name_s);
+
+        if (ml_doc_obj != Py_None)
+        {
+            if ((doc_copy = (char *)sip_api_malloc(strlen(doc_s) + 1)) == NULL)
+            {
+                sip_api_free(name_copy);
+                sip_api_free(pmd);
+                pmd = NULL;
+                goto done;
+            }
+
+            strcpy(doc_copy, doc_s);
+        }
+
+        pmd->ml_name = name_copy;
+        pmd->ml_meth = meth;
+        pmd->ml_flags = flags;
+        pmd->ml_doc = doc_copy;
+
+        /* The definition is never released. */
+        if ((capsule = PyCapsule_New(pmd, NULL, NULL)) == NULL || PyDict_SetItem(defs, key, capsule) < 0)
+        {
+            Py_XDECREF(capsule);
+            sip_api_free(doc_copy);
+            sip_api_free(name_copy);
+            sip_api_free(pmd);
+            pmd = NULL;
+            goto done;
+        }
+
+        Py_DECREF(capsule);
+    }
+
+done:
+    Py_XDECREF(key);
+    Py_XDECREF(ml_doc_obj);
+    Py_XDECREF(doc_obj);
+    Py_XDECREF(sig_obj);
+    Py_XDECREF(name_obj);
+
+    return pmd;
+}
+
+
+/*
  * The visitor used by sip_type_dict() to capture the object referred to by a
  * mappingproxy.
  */
@@ -13190,6 +13817,71 @@ static int capture_referent(PyObject *obj, void *arg)
  * by the type.
  */
 static PyObject *sip_type_dict(PyTypeObject *py_type)
+{
+    static PyObject *static_type_dicts = NULL;
+    sipWrapperTypeData *wtd;
+    PyObject *dict;
+
+    /*
+     * The dictionary of a type is created by PyType_Ready() and is not replaced
+     * for the lifetime of the type, so remember it.  For types created by
+     * sip.wrappertype it is kept in the type data.  Static types are never
+     * deallocated so theirs can be kept in a dictionary (for static builtin
+     * types the dictionary is per-interpreter but so is the module's state).
+     */
+    if (PyObject_TypeCheck((PyObject *)py_type, sipWrapperType_Type))
+    {
+        wtd = sipGetWrapperTypeData((sipWrapperType *)py_type);
+
+        if (wtd->wt_dict == NULL)
+            wtd->wt_dict = lookup_type_dict(py_type);
+
+        return wtd->wt_dict;
+    }
+
+    if (PyType_GetFlags(py_type) & Py_TPFLAGS_HEAPTYPE)
+        return lookup_type_dict(py_type);
+
+    if (static_type_dicts == NULL && (static_type_dicts = PyDict_New()) == NULL)
+        return NULL;
+
+    if ((dict = PyDict_GetItemWithError(static_type_dicts, (PyObject *)py_type)) == NULL)
+    {
+        if (PyErr_Occurred())
+            return NULL;
+
+        if ((dict = lookup_type_dict(py_type)) == NULL)
+            return NULL;
+
+        if (PyDict_SetItem(static_type_dicts, (PyObject *)py_type, dict) < 0)
+            return NULL;
+    }
+
+    return dict;
+}
+
+
+/*
+ * Return a new reference to the MRO of a type (ie. tp_mro) or None if it
+ * hasn't got one (which can happen when it is being garbage collected).
+ */
+static PyObject *sip_type_mro(PyTypeObject *py_type)
+{
+    static PyObject *mro_str = NULL;
+
+    if (objectify("__mro__", &mro_str) < 0)
+        return NULL;
+
+    /* Bypass any metatype getattro (which may be loading lazy attributes). */
+    return ((getattrofunc)PyType_GetSlot(&PyType_Type, Py_tp_getattro))(
+            (PyObject *)py_type, mro_str);
+}
+
+
+/*
+ * Look up the dictionary of a type (see sip_type_dict()).
+ */
+static PyObject *lookup_type_dict(PyTypeObject *py_type)
 {
     static PyObject *dict_str = NULL;
     getattrofunc type_getattro;

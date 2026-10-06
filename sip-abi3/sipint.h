@@ -155,6 +155,12 @@ typedef struct _sipWrapperTypeData {
      * type is garbage collected.
      */
     void *wt_user_data;
+
+    /*
+     * A borrowed reference to the type's dictionary (which is owned by the
+     * type and never replaced) once it has been looked up.
+     */
+    PyObject *wt_dict;
 } sipWrapperTypeData;
 
 
@@ -182,6 +188,19 @@ extern PyTypeObject *sipEnumType_Type;          /* sip.enumtype */
  * Stable ABI replacements for concrete type object fields.
  */
 const char *sip_type_name(PyTypeObject *py_type);
+
+
+/*
+ * Stable ABI replacements for the bound method, function and builtin function
+ * object APIs that are not part of the limited API.
+ */
+int sip_init_object_types(void);
+int sipMethod_Check(PyObject *obj);
+int sipFunction_Check(PyObject *obj);
+PyObject *sipMethod_Function(PyObject *meth);
+PyObject *sipMethod_Self(PyObject *meth);
+PyObject *sipMethod_New(PyObject *func, PyObject *self);
+PyMethodDef *sipCFunction_Def(PyObject *cfunc);
 
 
 /*

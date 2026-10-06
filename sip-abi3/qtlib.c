@@ -178,7 +178,7 @@ PyObject *sip_api_invoke_slot_ex(const sipSlot *slot, PyObject *sigargs,
             return Py_None;
         }
 
-        if ((sfunc = PyMethod_New(slot->meth.mfunc, self)) == NULL)
+        if ((sfunc = sipMethod_New(slot->meth.mfunc, self)) == NULL)
         {
             Py_XDECREF(sref);
             return NULL;
@@ -251,7 +251,7 @@ PyObject *sip_api_invoke_slot_ex(const sipSlot *slot, PyObject *sigargs,
          */
         if (!PyErr_GivenExceptionMatches(xtype,PyExc_TypeError) ||
             xtb != NULL ||
-            PyTuple_GET_SIZE(sa) == 0)
+            PyTuple_Size(sa) == 0)
         {
             /*
              * If there is a traceback then we must have called the slot and
@@ -300,7 +300,7 @@ PyObject *sip_api_invoke_slot_ex(const sipSlot *slot, PyObject *sigargs,
         }
 
         /* Create the new argument tuple. */
-        if ((nsa = PyTuple_GetSlice(sa,0,PyTuple_GET_SIZE(sa) - 1)) == NULL)
+        if ((nsa = PyTuple_GetSlice(sa,0,PyTuple_Size(sa) - 1)) == NULL)
         {
             /* Tidy up. */
             Py_XDECREF(oxtype);
@@ -328,6 +328,8 @@ PyObject *sip_api_invoke_slot_ex(const sipSlot *slot, PyObject *sigargs,
  */
 int sip_api_same_slot(const sipSlot *sp, PyObject *rxObj, const char *slot)
 {
+    PyMethodDef *pmd;
+
     assert(sipQtSupport);
     assert(sipQtSupport->qt_same_name);
 
@@ -341,13 +343,13 @@ int sip_api_same_slot(const sipSlot *sp, PyObject *rxObj, const char *slot)
     }
 
     /* See if they are pure Python methods. */
-    if (PyMethod_Check(rxObj))
+    if (sipMethod_Check(rxObj))
     {
         if (sp->pyobj != NULL)
             return 0;
 
-        return (sp->meth.mfunc == PyMethod_GET_FUNCTION(rxObj)
-                && sp->meth.mself == PyMethod_GET_SELF(rxObj));
+        return (sp->meth.mfunc == sipMethod_Function(rxObj)
+                && sp->meth.mself == sipMethod_Self(rxObj));
     }
 
     /* See if they are wrapped C++ methods. */
@@ -356,8 +358,17 @@ int sip_api_same_slot(const sipSlot *sp, PyObject *rxObj, const char *slot)
         if (sp->name == NULL || sp->name[0] != '\0')
             return 0;
 
-        return (sp->pyobj == PyCFunction_GET_SELF(rxObj) &&
-                strcmp(&sp->name[1], ((PyCFunctionObject *)rxObj)->m_ml->ml_name) == 0);
+        if (sp->pyobj != PyCFunction_GetSelf(rxObj))
+            return 0;
+
+        /* The PyMethodDef is reconstructed (see sipCFunction_Def()). */
+        if ((pmd = sipCFunction_Def(rxObj)) == NULL)
+        {
+            PyErr_Clear();
+            return 0;
+        }
+
+        return (strcmp(&sp->name[1], pmd->ml_name) == 0);
     }
 
     /* The objects must be the same. */
@@ -577,7 +588,7 @@ int sip_api_save_slot(sipSlot *sp, PyObject *rxObj, const char *slot)
     {
         sp -> name = NULL;
 
-        if (PyMethod_Check(rxObj))
+        if (sipMethod_Check(rxObj))
         {
             /*
              * Python creates methods on the fly.  We could increment the
@@ -604,7 +615,7 @@ int sip_api_save_slot(sipSlot *sp, PyObject *rxObj, const char *slot)
              */
 
             if (PyCFunction_Check(rxObj) &&
-                (self = PyCFunction_GET_SELF(rxObj)) != NULL &&
+                (self = PyCFunction_GetSelf(rxObj)) != NULL &&
                 PyObject_TypeCheck(self, sipSimpleWrapper_Type))
             {
                 /*
@@ -616,9 +627,16 @@ int sip_api_save_slot(sipSlot *sp, PyObject *rxObj, const char *slot)
                  */
 
                 const char *meth;
+                PyMethodDef *pmd;
 
-                /* Get the method name. */
-                meth = ((PyCFunctionObject *)rxObj) -> m_ml -> ml_name;
+                /*
+                 * Get the method name (from the reconstructed PyMethodDef, see
+                 * sipCFunction_Def()).
+                 */
+                if ((pmd = sipCFunction_Def(rxObj)) == NULL)
+                    return -1;
+
+                meth = pmd->ml_name;
 
                 if ((sp -> name = (char *)sip_api_malloc(strlen(meth) + 2)) == NULL)
                     return -1;

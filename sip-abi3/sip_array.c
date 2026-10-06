@@ -422,7 +422,7 @@ PyType_Spec sipArray_Spec = {
     "sip.array",
     sizeof (sipArrayObject),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_IMMUTABLETYPE,
     sipArray_Slots
 };
 

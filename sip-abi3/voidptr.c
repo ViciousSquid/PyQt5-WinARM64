@@ -417,7 +417,7 @@ PyType_Spec sipVoidPtr_Spec = {
     "sip.voidptr",
     sizeof (sipVoidPtrObject),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_IMMUTABLETYPE,
     sipVoidPtr_Slots
 };
 

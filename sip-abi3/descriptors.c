@@ -61,7 +61,7 @@ PyType_Spec sipMethodDescr_Spec = {
     "sip.methoddescriptor",
     sizeof (sipMethodDescr),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_DISALLOW_INSTANTIATION | Py_TPFLAGS_IMMUTABLETYPE,
     sipMethodDescr_Slots
 };
 
@@ -237,7 +237,7 @@ PyType_Spec sipVariableDescr_Spec = {
     "sip.variabledescriptor",
     sizeof (sipVariableDescr),
     0,
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_DISALLOW_INSTANTIATION | Py_TPFLAGS_IMMUTABLETYPE,
     sipVariableDescr_Slots
 };
 

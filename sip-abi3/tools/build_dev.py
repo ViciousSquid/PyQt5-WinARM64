@@ -44,7 +44,10 @@ def main():
     cflags.extend(['-O0', '-g'] if args.debug else ['-O2', '-g'])
 
     if args.mode != 'full':
-        cflags.append('-DPy_LIMITED_API=' + LIMITED_API)
+        # A function or macro outside the limited API is merely undeclared, so
+        # make sure that is an error rather than a warning.
+        cflags.extend(['-DPy_LIMITED_API=' + LIMITED_API,
+                '-Werror=implicit-function-declaration'])
 
     if args.mode == 'census':
         total = 0

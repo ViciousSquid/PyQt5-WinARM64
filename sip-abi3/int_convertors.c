@@ -117,7 +117,7 @@ int sip_api_convert_to_bool(PyObject *o)
         else
         {
             PyErr_Format(PyExc_TypeError, "a 'bool' is expected not '%s'",
-                    Py_TYPE(o)->tp_name);
+                    sip_type_name(Py_TYPE(o)));
 
             v = -1;
         }

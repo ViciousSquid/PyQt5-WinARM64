@@ -122,7 +122,7 @@ sipSimpleWrapper *sipOMFindObject(sipObjectMap *om, void *key,
          * code is being re-entered (and there are guards in place to prevent
          * this).
          */
-        if (Py_REFCNT(unaliased) == 0)
+        if (Py_REFCNT((PyObject *)unaliased) == 0)
             continue;
 
         /* Ignore it if the C/C++ address is no longer valid. */
@@ -133,7 +133,7 @@ sipSimpleWrapper *sipOMFindObject(sipObjectMap *om, void *key,
          * If this wrapped object is of the given type, or a sub-type of it,
          * then we assume it is the same C++ object.
          */
-        if (PyObject_TypeCheck(unaliased, py_type))
+        if (PyObject_TypeCheck((PyObject *)unaliased, py_type))
             return unaliased;
     }
 
@@ -153,7 +153,7 @@ void sipOMAddObject(sipObjectMap *om, sipSimpleWrapper *val)
     add_object(om, addr, val);
 
     /* Add any aliases. */
-    base_ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE(val));
+    base_ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE((PyObject *)val));
     add_aliases(om, addr, val, base_ctd, base_ctd);
 }
 
@@ -360,7 +360,7 @@ int sipOMRemoveObject(sipObjectMap *om, sipSimpleWrapper *val)
         return 0;
 
     /* Remove any aliases. */
-    base_ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE(val));
+    base_ctd = (const sipClassTypeDef *)sipWrapperTypeTD((sipWrapperType *)Py_TYPE((PyObject *)val));
     remove_aliases(om, addr, val, base_ctd, base_ctd);
 
     /* Remove the object. */

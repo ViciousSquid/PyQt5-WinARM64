@@ -221,6 +221,15 @@ exist.
 
 ### D5 – The real type dictionary
 
+(Correction recorded during review: `PyType_GetDict()` is **not** Stable
+ABI – it is absent from `Misc/stable_abi.toml` in 3.12, 3.13 and 3.14 and
+is declared only in `Include/cpython/object.h` – so it cannot be the
+primitive for a cp312-abi3 runtime.  The reference contracts are kept:
+`sipPyTypeDictRef()` returns a new reference; the deprecated
+`sipPyTypeDict()` returns a borrowed reference whose validity is guaranteed
+by the invariant that the dict is owned by the type, i.e. it is valid for
+as long as the caller keeps the type alive.)
+
 `sipPyTypeDict()`/`sipPyTypeDictRef()` must return the type's real `dict`
 (PyQt5 iterates it with `PyDict_Next`).  The limited API exposes only
 `type.__dict__` (a `mappingproxy`).  Decision: obtain the underlying dict
@@ -457,3 +466,163 @@ Files: `voidptr.c`, `sip_array.c`, `sip_array.h`, `descriptors.c`,
   constructor errors, `sip.array(QPoint, 3)` item get/set/repr/dealloc).
   CPython 3.12.3 and 3.13.16: OK, `--gc-stress` OK; official baseline OK
   on both.
+
+### Step 7 – remaining concrete structure access; first true abi3 binary
+
+Files: `siplib.c`, `qtlib.c`, `objmap.c`, `int_convertors.c`, `voidptr.c`,
+`sip_array.c`, `descriptors.c`, `sipint.h`, `tools/build_dev.py`, tests.
+
+**Census method correction.**  GCC reports a call to a function or macro
+that the limited API does not declare as a *warning* (implicit
+declaration), so the earlier census missed e.g. `PyTuple_GET_ITEM`,
+`PyUnicode_AsUTF8` (limited API only from 3.13), `PyMem_RawMalloc`,
+`PyObject_Print` and all `datetime.h` macros.  `build_dev.py` now adds
+`-Werror=implicit-function-declaration` in `census` and `abi3` modes.  The
+corrected count at the start of this step was 64; it is now **0**.
+
+**D6 – `sipGetCFunction()` ABI3 representation (decided).**  Use the
+Stable-ABI `PyCFunction_*` accessors and reconstruct SIP's observable
+`PyMethodDef` in SIP-owned storage; never cast to or inspect
+`PyCFunctionObject`.  `sipCFunction_Def()`:
+`ml_meth = PyCFunction_GetFunction()`, `ml_flags = PyCFunction_GetFlags()`,
+`ml_name` from `__name__`, `ml_doc` reconstructed exactly: CPython splits
+the raw `ml_doc` into `__text_signature__` and `__doc__`, so it is
+`"<name><sig>\n--\n\n<doc>"` when there is a signature (empty remainder
+when `__doc__` is None) and `__doc__` (NULL when None) otherwise.  The cache
+is an immutable description cache keyed by all four fields and never
+freed, so a returned pointer is valid for the life of the interpreter;
+`cf_self` comes separately from `PyCFunction_GetSelf()` and is not part of
+the key.  Call-site audit (PyQt5 5.15.11): `qpycore_pyqtboundsignal.cpp`
+uses `cf_function->ml_name` and `cf_self`; `qpycore_pyqtslot.cpp` compares
+`cf_function->ml_meth` and `cf_self`; the only `ml_doc` read in PyQt5
+(`qpycore_pyqtsignal.cpp:188`) is on PyQt5's own `non_signals` table, not
+on a `sipGetCFunction()` result.  qtlib.c uses the same helper for
+`ml_name`.
+
+**Bound methods / functions.**  `PyMethod_*`/`PyFunction_*` are not limited
+API.  `types.MethodType`/`types.FunctionType` are fetched at init;
+`sipMethod_Check()`/`sipFunction_Check()` are exact type checks (as the
+macros were), `__func__`/`__self__` are returned as borrowed references
+(owned by the method object), `sipMethod_New()` calls `MethodType`.  The
+"make sure it is bound" branch in `sip_api_is_py_method_12_8()` is
+simplified because Python 3 methods always have a `__self__`.
+
+**D7 – Unicode ABI boundary (status as agreed with the owner).**
+SIP ABI3 must not expose or consume PEP 393 storage pointers.
+`PyUnicode_New()` is *not* Stable ABI (verified in `stable_abi.toml`
+3.12–3.14), nor are `PyUnicode_KIND/DATA/WRITE/READY`.
+* *Construction – viable candidate, requiring seeded UTF-32 representation
+  tests.*  `sipUnicodeNew(len, maxchar)` decodes a native-order UTF-32
+  buffer in which every character is `maxchar` (`"surrogatepass"` so lone
+  surrogates are valid; explicit byte order so U+FEFF is not a BOM), which
+  makes CPython choose the representation `PyUnicode_New(len, maxchar)`
+  would.  For `len == 1` a 2-character string is resized with
+  `PyUnicode_Resize()` because CPython returns shared singletons for
+  1-character Latin-1 strings and `PyUnicode_WriteChar()` requires an
+  unshared, unhashed string.  `len == 0` returns the empty singleton (as
+  `PyUnicode_New(0, …)` does).  `kind` is reported as 1/2/4 using
+  `PyUnicode_New()`'s thresholds; `data` is an opaque handle (the string),
+  only ever passed back to `sipUnicodeWrite()`, which calls
+  `PyUnicode_WriteChar()`.  Evidence so far (`TestUnicode`, run against
+  the official baseline and the abi3 binary): exact equality, hash, length,
+  `isascii()` and PEP 393 size (header + (len+1)·kind, measured without a
+  UTF-8 cache) for ASCII/Latin-1/UCS-2/UCS-4 samples of length 0, 1, 2 and
+  n, embedded NULs, U+FFFF, U+10FFFF, lone surrogates and surrogate pairs.
+  Behaviour difference: a character above `maxchar` raises in
+  `PyUnicode_WriteChar()` where `PyUnicode_WRITE` silently truncated.
+* *`sipUnicodeData` – unresolved ABI-contract change; requires a complete
+  PyQt5 call-site/lifetime audit before acceptance.*  The candidate returns
+  a SIP-owned copy with upstream's character size (1 Latin-1, 2 UCS-2,
+  4 UCS-4, via `PyUnicode_AsUCS4Copy()` narrowed in place) held per thread
+  (`PyThread_tss_*`) and valid until that thread's next call – not for the
+  lifetime of the object as upstream.  Known caller: PyQt5
+  `qpycore_PyObject_AsQString()` (copies synchronously).  Not yet audited:
+  other sip-built bindings (e.g. QScintilla, PyQtChart) – each thread's
+  last buffer is also retained until thread exit.
+
+**Datetime.**  `PyDateTimeAPI` is a structure with private fields and
+`PyDateTime_IMPORT` has subinterpreter caveats; neither is used.  The
+`datetime.date/datetime/time` types are imported on first use;
+`PyDate_Check`-style checks are `PyObject_IsInstance()` (`PyDate_Check`
+is also true for `datetime`, preserved), fields are read from the public
+`year`…`microsecond` attributes, and objects are created by calling the
+types (`tzinfo` None, `fold` 0, as the C constructors used).  Errors in the
+getters are reported as "not a date" (the C API could not fail).
+
+**Other replacements.**  `PyThreadState_Get()->interp` →
+`PyInterpreterState_Get()`; `PyFrame_GetBack()` → the `f_back` attribute
+(implemented by `PyFrame_GetBack()`, same cached object, still returned as
+a borrowed reference); `tp_mro` → `__mro__` via `type.__getattribute__`
+(None when the type is being collected, as `tp_mro == NULL` was);
+`tp_descr_get`, `type.__init__/__getattribute__/__setattr__`,
+`object.__new__` via `PyType_GetSlot()`; `ht_qualname` →
+`PyType_GetQualName()`; `PyTuple/List/Bytes/Float/Unicode` macros → the
+checked functions (every `PyTuple_SetItem` target is a fresh tuple);
+`PyUnicode_AsUTF8` → `PyUnicode_AsUTF8AndSize(…, NULL)`;
+`PyMem_RawMalloc/RawFree` (sipMalloc/sipFree must work without the GIL) →
+`malloc`/`free` with the raw allocator's `0 → 1` rule;
+`PyObject_Print(o, stdout, 0)` replicated from CPython 3.12
+(`clearerr`, repr, UTF-8, `fwrite`, `ferror` → `OSError`); typed casts for
+`Py_TYPE`/`Py_INCREF`/`Py_REFCNT`, which are typed inline functions in the
+limited API.
+
+**Type-dict cache (an optimisation, not an ABI requirement).**
+`sip_type_dict()` memoises the borrowed dict pointer: in
+`sipWrapperTypeData.wt_dict` for types created by `sip.wrappertype`
+(same lifetime as the type), and in a module dict only for static types
+(interpreter lifetime).  Other heap types are never cached.  The cached
+pointer is never decref'd.  `pymc` remains the first check in
+`sip_api_is_py_method_12_8()`.  Regression test
+`TestTypeDictLifetime`: 100 cycles of create class → instance → repeated
+C++ virtual dispatch (MRO walk) → delete → collect, asserting the class is
+freed.
+
+**SIP implementation types are immutable** (owner's direction).
+`Py_TPFLAGS_IMMUTABLETYPE` is set in the `PyType_Spec.flags` of
+`sip.wrappertype`, `sip.simplewrapper`, `sip.wrapper`, `sip.enumtype`,
+`sip.voidptr`, `sip.array`, `sip.methoddescriptor`,
+`sip.variabledescriptor` (the static originals could not have attributes
+assigned or deleted); never applied to generated classes.  No post-creation
+freezing (`PyType_Freeze()` is Stable ABI only from 3.14).
+Invariant: every converted SIP implementation type has the same canonical
+`PyType_Spec.name`/`tp_name` as the original static type.
+`sip_impl_type_name()` returns it from the spec (SIP-owned metadata)
+instead of reconstructing it from `__module__`/`__name__`; `findPyType()`
+compares against `sip_type_name()`, which uses it.  Generator facts
+(SIP 6.8.6 `resolver.py`/`code.py`): `/Supertype=sip.wrapper/` resolves to
+"no supertype"; `%DefaultSupertype sip.simplewrapper` makes the runtime
+look up `"sip.simplewrapper"`; exceptions are created with
+`PyErr_NewException("mod.Name", …)` (a `type_new()` class whose `tp_name`
+is its `__name__` data), and `importExceptions()` compares the short name.
+Known limitation: for heap types created by *other* extensions from dotted
+spec names, the full `tp_name` is unreadable from the 3.12 limited API
+(`PyType_GetFullyQualifiedName()` is 3.13+) and the short name is used.
+
+**Metatype `tp_new`.**  `sip.wrappertype`/`sip.enumtype` have no
+`Py_tp_new` slot (they inherit `type.__new__`), which is what
+`PyType_FromMetaclass()` requires on 3.12+ (and what 3.14 requires of the
+whole `PyType_FromSpec*` family).
+
+**Upstream leak noted, not "cleaned up" silently:** `sipArray_dealloc`
+now frees the instance and releases its type reference – a heap type's
+deallocator must release the type; upstream never freed `sip.array`
+instances.  Not observable from Python.  `td_py_type` is reset on a
+`createContainerType()` error path (error path only).
+
+**Results.**
+* Census: **0** (`-Werror=implicit-function-declaration`).
+* `build_dev.py abi3` builds `sip.abi3.so` with `Py_LIMITED_API=0x030C0000`
+  (sha256 of this build on Linux x86_64 GCC:
+  `729bc4df…edb4f`, informational only).
+* ABI audit: all 179 `Py*`/`_Py*` symbols imported by `sip.abi3.so`
+  (`nm -D --undefined-only`) are listed in CPython 3.12's
+  `Misc/stable_abi.toml`, none with `added` later than 3.12.
+* Runtime tests: 74 tests.  **The same `sip.abi3.so` binary** passes on
+  CPython 3.12.3 and 3.13.16, also with `--gc-stress`.  The official
+  PyQt5-sip 12.15.0 binary passes the same 74 tests on both (the baseline
+  oracle).  New test classes: `TestImmutability`, `TestUnicode`,
+  `TestBuiltinMethodSlots` (D6 via connect/emit/disconnect of a builtin
+  method), `TestTypeDictLifetime`, `TestFrames` (`Q_CLASSINFO` uses
+  `sipGetFrame()`), datetime details.
+* Not yet run: CPython 3.14 (no interpreter in this container yet) and the
+  Windows ARM64 build (CI).
