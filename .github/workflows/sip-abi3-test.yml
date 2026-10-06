@@ -1,0 +1,71 @@
+name: Test SIP 12.15.0 cp311-abi3 on Python 3.11-3.14
+
+on:
+  workflow_run:
+    workflows: ["Build SIP 12.15.0 cp311-abi3 Windows ARM64"]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' ${{
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: windows-11-vs2026-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sip-cp311-abi3-win-arm64
+          github-token: ${{ secrets.GITHUB_TOKEN ${{
+          run-id: ${{ github.event.workflow_run.id ${{
+      - uses: actions/download-artifact@v4
+        with:
+          name: pyqt5-5.15.11-win-arm64
+          github-token: ${{ secrets.GITHUB_TOKEN ${{
+          run-id: ${{ github.event.workflow_run.id ${{
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python ${{
+          architecture: arm64
+      - name: Install exact wheels and run PyQt5 smoke test
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $sip = Get-ChildItem . -Recurse -Filter "PyQt5_sip-12.15.0-cp311-abi3-win_arm64.whl" | Select-Object -First 1
+          $pyqt = Get-ChildItem . -Recurse -Filter "pyqt5_winarm64-5.15.11-cp38-abi3-win_arm64.whl" | Select-Object -First 1
+          if (-not $sip -or -not $pyqt) { throw "Expected test wheels not found" }
+          python -m pip install --no-deps $pyqt.FullName
+          python -m pip install --no-deps $sip.FullName
+          python abi3_smoke_test.py 2>&1 | Tee-Object result.txt
+          if ($LASTEXITCODE -ne 0) { throw "PyQt5 smoke test failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sip-runtime-test-${{ matrix.python ${{
+          path: result.txt
+
+  verify:
+    needs: test
+    runs-on: windows-11-vs2026-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sip-runtime-test-*
+          merge-multiple: true
+          github-token: ${{ secrets.GITHUB_TOKEN ${{
+          run-id: ${{ github.event.workflow_run.id ${{
+      - name: Compare loaded .pyd hashes
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem . -Filter result.txt -Recurse
+          if ($files.Count -ne 4) { throw "Expected 4 result files, got $($files.Count)" }
+          $hashes = foreach ($f in $files) {
+            $m = Select-String -Path $f.FullName -Pattern '^SIP_PYD_SHA256 (.+)$'
+            if (-not $m) { throw "Missing hash in $($f.FullName)" }
+            $m.Matches.Groups[1].Value
+          }
+          if (($hashes | Select-Object -Unique).Count -ne 1) { throw "Different .pyd loaded" }
+          $hashes | Sort-Object -Unique
