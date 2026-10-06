@@ -729,7 +729,13 @@ repeated per run):
 | --- | --- | --- |
 | 3.13 | 74/74 OK | OK |
 | 3.14 | 74/74 OK | OK |
-| 3.12.10 | 73/74 – `test_pickle_and_copy` fails, see finding 3 | not run (fixed in the workflow for the next run) |
+| 3.12.10 | 73/74 – `test_pickle_and_copy` fails, see finding 3 | 73/74 – same single failure |
+
+Run 37445432531 (commit `cf20185`) repeated this exactly. Its
+`same-binary` job confirmed that all three interpreters loaded one
+`sip.pyd`, SHA-256
+`d2e3a944dafe8c7c77e6015f7a140652373a4dfa9410be5ef7d01d2552af062a`.
+The 3.12 GC-stress run fails only on the same pickling test.
 
 Findings about the existing v5.15.11 release artefacts (not modified, for
 the owner):
@@ -791,6 +797,8 @@ Open items, in suggested order:
 5. Decide how the cp312-abi3 wheel is published (distribution name,
    relationship to the existing cp313/cp314 `PyQt5-sip-WinARM64` wheels).
 
-**Exact next step:** wait for the workflow run triggered by the
-`!cancelled()` change to record the 3.12 `--gc-stress` result, then take
-open item 1 or 2 per the owner's choice.
+**Exact next step:** owner's choice of open item 1 (D7 decision) or 2
+(rebuild PyQt5 with the 3.12 headers so that Windows ARM64 3.12 can be
+validated end to end).  The Windows ARM64 workflow
+`sip-abi3-cp312.yml` currently ends red on 3.12 for the documented
+external reason only (run 37445432531).
