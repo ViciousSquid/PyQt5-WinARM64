@@ -756,6 +756,16 @@ module. The one tested `sip.pyd` had SHA-256
 `d2e3a944dafe8c7c77e6015f7a140652373a4dfa9410be5ef7d01d2552af062a`
 on all three interpreters (the `same-binary` job passed).
 
+**Later CI attempt (17 December 2026).** Workflow run
+[49975979725](https://github.com/ViciousSquid/PyQt5-WinARM64/actions/runs/49975979725)
+built the `cp312-abi3` wheel successfully, but all three runtime matrix jobs
+failed before importing SIP: the restore step could not find the cached Qt
+5.15.19 ARM64 runtime (cache key
+`qt-arm64-5.15.19-51e91c73abacab81e64efd01bf95794e79c0e605ad80947a024769f0dd620a32-process-v3-2.5.25-Windows-ARM64`).
+The runtime-test and GC-stress steps were skipped. This is a CI environment
+failure, not a test result; no CPython 3.12/3.13/3.14 runtime claim should be
+inferred from that run.
+
 **Baseline qualification.** The Windows ARM64 run above tests the converted
 binary only; it did not run the official PyQt5-sip 12.15.0 binary on Windows.
 The official/pristine 12.15.0 comparison is recorded in Step 8 on Linux
