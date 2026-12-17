@@ -832,52 +832,111 @@ Port details:
   `SIP_VERSION_STR="6.10.0"` and `SIP_ABI_VERSION=0x0c1100`, so the
   official 12.15.0 baseline can still be run against the same test module.
 
-**Validation status at this port commit:** the source and packaging changes
-are in the new branch, but no 12.17.0 build or runtime test has yet been
-recorded. The 12.15.0 Windows ARM64 evidence in Step 9 remains historical
-baseline evidence; it is not evidence that the 12.17.0 port passes.
+**Windows ARM64 validation – run 49981341977 (17 December 2026).**
+The first run, 49981137061, compiled the wheel but stopped at the checker
+because it still expected the old 12.15.0 wheel filename. The checker was
+updated to expect 12.17.0, and run 49981341977 completed the build and
+runtime matrix.
+
+Build job (native ARM64 CPython 3.12.10, Windows 11 ARM64):
+
+* Wheel: `pyqt5_sip-12.17.0-cp312-abi3-win_arm64.whl`.
+* Wheel SHA-256:
+  `b811f807c21020df16d8d76df482b616d75138d987a6747e8ea8449869af0c01`.
+* The wheel checker verified `Tag: cp312-abi3-win_arm64`, exactly one
+  extension (`PyQt5/sip.pyd`), and passed.
+* `dumpbin /dependents` confirmed `python3.dll` and did not find a
+  version-specific `python3XY.dll`.
+* The one loaded `sip.pyd` had SHA-256
+  `44cb4d832bbed51c19ef7d465af861438f280e237d48c72bc4d4b8831082b19a`
+  on all three interpreter jobs; the `same-binary` job passed.
+
+The runtime matrix used the real PyQt5-WinARM64 5.15.11.post1 wheel
+(`pyqt5_winarm64-5.15.11.post1-cp39-abi3-win_arm64.whl`, SHA-256
+`e94484ef8b0973b069011af25c69bc27b2a392a949c3ad7e496402cce5e16aa4)).
+That wheel contains Qt 5.15.19, its platform plugins and the ARM64 MSVC
+runtime, so these tests no longer rely on the expiring Qt Actions cache.
+The workflow extracted the PyQt5 and SIP wheels into an isolated tree,
+asserted that the imported `PyQt5.sip` was the exact tested `sip.pyd`, and
+checked the bundled `Qt5Core.dll` and `qoffscreen.dll`.
+
+These were full runtime-suite runs, not import-only or selected-test smoke
+tests. On every interpreter, the exact outer commands were:
+
+```powershell
+python sip-abi3\tests\run_runtime_tests.py --python python
+python sip-abi3\tests\run_runtime_tests.py --python python --gc-stress
+```
+
+The runner invokes the complete `test_sip_runtime.py` unittest module with
+`python -X faulthandler -m unittest -v test_sip_runtime` (74 tests), with
+`QT_QPA_PLATFORM=offscreen`. The GC-stress invocation sets
+`SIP_TEST_GC_STRESS=1` and runs the same complete 74-test module.
+
+| CPython (Windows ARM64) | normal runtime suite | GC-stress runtime suite |
+| --- | --- | --- |
+| 3.12.10 | 73/74 – `test_pickle_and_copy` fails | 73/74 – same failure |
+| 3.13.17 | 74/74 OK | 74/74 OK |
+| 3.14.11 | 74/74 OK | 74/74 OK |
+
+The sole 3.12.10 failure is in the PyQt5 binding's QByteArray pickle path:
+`SystemError: PY_SSIZE_T_CLEAN macro must be defined for '#' formats`,
+raised while calling `pickle.dumps(v)` in
+`TestSlots.test_pickle_and_copy`. This is the already identified PyQt5
+QtCore.pyd build-header issue, not a SIP runtime failure: the same test
+passes on 3.13.17 and 3.14.11 with the identical SIP binary. It still needs
+a PyQt5 rebuild using CPython 3.12 headers before the complete PyQt5 stack
+can be called clean on 3.12.
+
+**Baseline qualification.** This Windows matrix validates the converted
+12.17.0 runtime against a real PyQt5 tree; it does not include an official
+PyQt5-sip 12.17.0 binary or a 12.15.0 control binary. The official/pristine
+12.15.0 baseline comparison remains the Linux evidence in Step 8. A direct
+same-platform official-vs-converted 12.17.0 comparison and the SIP project's
+own test suite remain open.
 
 ## Current state and next steps (keep this section last and current)
 
-State at the initial SIP 6.10.0 port commit on branch
-`abi3/sip-12.17.0-cp312`:
+State after Windows ARM64 validation on branch
+`abi3/sip-12.17.0-cp312` (run 49981341977):
 
-* The existing 12.15.0 conversion was ported onto SIP 6.10.0 / ABI 12.17.0
-  source, with the ABI 12.16 deprecation API and ABI 12.17 version attribute
-  included. The build and runtime behavior are **not yet validated** on the
-  port branch.
-* The previous 12.15.0 conversion evidence remains as recorded in Steps 8
-  and 9. Step 9 contains the exact Windows ARM64 interpreter patch versions,
-  full-suite commands, test scope, and same-binary hash.
-* The full test module's version assertion now accepts both the 12.15.0
-  baseline and the 12.17.0 candidate, while checking the new ABI attribute
-  when present. This permits a same-tests baseline/candidate comparison.
+* SIP 6.10.0 / ABI 12.17.0 has been ported to the Stable-ABI runtime and
+  builds as `pyqt5_sip-12.17.0-cp312-abi3-win_arm64.whl`. The checked
+  extension imports `python3.dll`, not a version-specific Python DLL.
+* The same SIP binary passed the complete 74-test runtime suite and GC
+  stress on Windows ARM64 CPython 3.13.17 and 3.14.11. On 3.12.10, 73/74
+  pass; the only failure is the known PyQt5 QtCore.pyd `PY_SSIZE_T_CLEAN`
+  / `#` formatting issue in `test_pickle_and_copy` (Step 10).
+* Step 10 now records the exact Windows interpreter patch versions, full
+  invocation, test harness scope, both wheel hashes, extension hash, and
+  the successful same-binary check. The workflow uses PyQt5 5.15.11.post1
+  with its bundled Qt runtime, so runtime jobs do not depend on the Qt cache.
+* The test module's version assertion accepts both the official 12.15.0
+  baseline and the 12.17.0 candidate, checking `SIP_ABI_VERSION=0x0c1100`
+  on 12.17.0. The Windows run validates the candidate against real PyQt5;
+  it does not constitute an official 12.17.0 or 12.15.0 Windows baseline.
 * Settled decisions remain D1–D6, D8 and D9. **D7 is still unsettled**
   (`sipUnicodeData()` buffer lifetime and the wider consumer audit).
 
 Open items, in suggested order:
 
-1. Build the 12.17.0 ABI3 wheel on native Windows ARM64 with CPython 3.12
-   headers. Resolve any compiler/API-table issues before treating the port
-   as buildable.
-2. Run all 74 tests and GC stress against the real PyQt5 5.15.11 tree on
-   CPython 3.12.10, 3.13.15 and 3.14.7; record the exact binary hash and
-   interpreter versions. The prior PyQt5 5.15.11 wheel's Python 3.12
-   `test_pickle_and_copy` problem remains a separate known issue.
-3. Run the official PyQt5-sip 12.15.0 baseline and converted 12.17.0 build
-   on the same Linux interpreters with the same test module, and label the
-   12.14/12.15/12.17 API differences rather than treating the baseline as
-   byte-identical source.
-4. Decide D7 (`sipUnicodeData()` lifetime); audit QScintilla, PyQtChart,
-   PyQtWebEngine and any other SIP-built consumers for asynchronous use.
-5. Run SIP's own test suite for coverage beyond PyQt5, then compare
+1. Rebuild PyQt5 QtCore for CPython 3.12 headers, then rerun the Windows
+   3.12.10 runtime matrix to remove the known `test_pickle_and_copy`
+   failure. Keep the current 5.15.11.post1 wheel as historical test evidence;
+   it was compiled with newer CPython headers.
+2. Run an official PyQt5-sip 12.17.0 control wheel alongside the converted
+   ABI3 wheel on Windows 3.13/3.14, and run the official 12.15.0 baseline
+   alongside 12.17.0 on the same Linux interpreters. Preserve the Step 8
+   official/pristine 12.15.0 results as the existing baseline oracle.
+3. Decide D7 (`sipUnicodeData()` lifetime); audit QScintilla, PyQtChart,
+   PyQtWebEngine and other SIP-built consumers for asynchronous use.
+4. Run SIP's own test suite for coverage beyond PyQt5, then compare
    performance against the baseline.
-6. Decide how the cp312-abi3 wheel is published and how it relates to the
+5. Decide how the cp312-abi3 wheel is published and how it relates to the
    existing CPython-specific PyQt5-sip-WinARM64 wheels.
 
-**CI infrastructure note:** run 49975979725 (17 December 2026) built the
-12.15.0 ABI3 wheel successfully, but its three Windows ARM64 runtime jobs
-stopped at the Qt 5.15.19 Actions-cache restore because the cache key was
-missing. No runtime tests ran in that attempt. The 12.17.0 workflow still
-uses that Qt-cache dependency, so a green build job alone will not count as
-runtime validation.
+**Historical CI note:** run 49975979725 on 17 December 2026 was the last
+12.15.0 validation attempt and stopped at a missing Qt Actions cache before
+any runtime tests. The new 12.17.0 workflow no longer uses that cache: it
+extracts the self-contained PyQt5 5.15.11.post1 test wheel and validates its
+bundled Qt runtime directly.
