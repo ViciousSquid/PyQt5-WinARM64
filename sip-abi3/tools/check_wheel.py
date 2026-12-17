@@ -12,7 +12,7 @@ import zipfile
 def main():
     wheel_path, platform_tag = sys.argv[1:3]
 
-    expected_name = r'(?i)^pyqt5_sip-12\.15\.0-cp312-abi3-{}\.whl$'.format(
+    expected_name = r'(?i)^pyqt5_sip-12\.17\.0-cp312-abi3-{}\.whl$'.format(
             re.escape(platform_tag))
     name = wheel_path.replace('\\', '/').rsplit('/', 1)[-1]
 
