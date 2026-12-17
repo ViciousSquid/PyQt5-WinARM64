@@ -75,8 +75,14 @@ class TestModule(unittest.TestCase):
                     os.path.realpath(expected))
 
     def test_version(self):
-        self.assertEqual(sip.SIP_VERSION, 0x060806)
-        self.assertEqual(sip.SIP_VERSION_STR, "6.8.6")
+        version = (sip.SIP_VERSION, sip.SIP_VERSION_STR)
+        self.assertIn(version, ((0x060806, "6.8.6"),
+                (0x060A00, "6.10.0")))
+
+        if sip.SIP_VERSION_STR == "6.10.0":
+            self.assertEqual(sip.SIP_ABI_VERSION, 0x0C1100)
+        else:
+            self.assertFalse(hasattr(sip, "SIP_ABI_VERSION"))
 
     def test_public_types(self):
         self.assertTrue(issubclass(sip.wrappertype, type))

@@ -801,40 +801,83 @@ the owner):
    is not skipped; the 3.12 job is expected to stay red until PyQt5 is
    rebuilt with the 3.12 headers.
 
-## 6. Current state and next steps (keep this section last and current)
+## Step 10 – Port the runtime to SIP 6.10.0 / ABI 12.17
 
-State at commit after step 9 (branch `claude/gifted-mayer-utcogb`):
+Source baseline: the `12/17` runtime in
+[`Python-SIP/sip` tag `6.10.0`](https://github.com/Python-SIP/sip/tree/6.10.0/sipbuild/module/source/12/17),
+tag commit `350f56b80fe8a4d027ad6b301be607cc8c921a19`. The source in
+`sip-abi3/` is a three-way port: the Stable-ABI edits from the 12.15.0
+conversion were reapplied to the actual 12.17.0 source, while non-overlapping
+upstream changes were retained. This is a source port, not a wheel retag or
+a version-string-only change.
 
-* The runtime in `sip-abi3/` compiles with `Py_LIMITED_API=0x030C0000` and
-  implicit declarations as errors (census 0), imports only 3.12 Stable-ABI
-  symbols, and one binary passes the 74 runtime tests on Linux x86_64
-  CPython 3.12/3.13/3.14 and Windows ARM64 CPython 3.13/3.14 (3.12: see
-  step 9 finding 3).
-* Settled decisions: D1–D6, D8, D9.  **Unsettled: D7** (construction:
-  candidate pending owner review of the seeded-UTF-32 evidence in
-  `TestUnicode`; `sipUnicodeData`: lifetime-contract change pending a full
-  consumer audit).
+Port details:
+
+* `sip.h` is generated from the upstream 12.17 template with the PyQt5.sip
+  module identity and the project's CPython 3.12 floor. It declares ABI
+  12.17, `SIP_VERSION=0x060A00` and `SIP_VERSION_STR="6.10.0"`.
+  `setup.py` packages it as `PyQt5_sip 12.17.0` and still builds
+  `cp312-abi3` using `Py_LIMITED_API=0x030C0000`.
+* ABI 12.17 adds the `SIP_ABI_VERSION` module attribute. The expected value
+  for ABI 12.17.0 is `0x0c1100`; runtime initialisation now exports it.
+* ABI 12.16 added the optional-message deprecation API. The appended
+  `api_deprecated_12_16` member is present in `sipAPIDef`, the runtime API
+  table supplies `sip_api_deprecated_12_16`, and the existing
+  `sip_api_deprecated()` entry delegates to it with a null message. The
+  field is appended, preserving the ABI 12.15 table prefix.
+* The 12.17 upstream `apiversions.c` is retained, including its removal of
+  the deprecation-warning calls for `sip.getapi()` and `sip.setapi()`.
+* The version test accepts the original 12.15.0 baseline as well as the
+  converted 12.17.0 runtime. For 12.17 it asserts both
+  `SIP_VERSION_STR="6.10.0"` and `SIP_ABI_VERSION=0x0c1100`, so the
+  official 12.15.0 baseline can still be run against the same test module.
+
+**Validation status at this port commit:** the source and packaging changes
+are in the new branch, but no 12.17.0 build or runtime test has yet been
+recorded. The 12.15.0 Windows ARM64 evidence in Step 9 remains historical
+baseline evidence; it is not evidence that the 12.17.0 port passes.
+
+## Current state and next steps (keep this section last and current)
+
+State at the initial SIP 6.10.0 port commit on branch
+`abi3/sip-12.17.0-cp312`:
+
+* The existing 12.15.0 conversion was ported onto SIP 6.10.0 / ABI 12.17.0
+  source, with the ABI 12.16 deprecation API and ABI 12.17 version attribute
+  included. The build and runtime behavior are **not yet validated** on the
+  port branch.
+* The previous 12.15.0 conversion evidence remains as recorded in Steps 8
+  and 9. Step 9 contains the exact Windows ARM64 interpreter patch versions,
+  full-suite commands, test scope, and same-binary hash.
+* The full test module's version assertion now accepts both the 12.15.0
+  baseline and the 12.17.0 candidate, while checking the new ABI attribute
+  when present. This permits a same-tests baseline/candidate comparison.
+* Settled decisions remain D1–D6, D8 and D9. **D7 is still unsettled**
+  (`sipUnicodeData()` buffer lifetime and the wider consumer audit).
 
 Open items, in suggested order:
 
-1. Owner decision on D7 (`sipUnicodeData` lifetime; accept or redesign).
-   Audit other sip-built bindings that may call `sipUnicodeData()`
-   (QScintilla, PyQtChart, PyQtWebEngine…) for asynchronous use.
-2. To validate Windows ARM64 CPython 3.12 end to end, rebuild PyQt5 5.15.11
-   with the CPython **3.12** headers (e.g. a variant of `pyqt5-arm64.yml`
-   using the cached Qt and Python 3.12) – that also fixes finding 3 for
-   users – and add the Qt runtime to the test wheel (finding 2).
-3. Run sip's own test suite (sip 6.8.6 `test/`) against the runtime for
-   coverage beyond PyQt5 (e.g. `%Metatype`, mapped types, mixins, abstract
-   classes, `sip.array` of more types).
-4. Performance comparison with the baseline (virtual dispatch through
-   `sip_api_is_py_method_12_8`, QString conversions via
-   `PyUnicode_WriteChar`, attribute access via `PyObject_GetTypeData`).
-5. Decide how the cp312-abi3 wheel is published (distribution name,
-   relationship to the existing cp313/cp314 `PyQt5-sip-WinARM64` wheels).
+1. Build the 12.17.0 ABI3 wheel on native Windows ARM64 with CPython 3.12
+   headers. Resolve any compiler/API-table issues before treating the port
+   as buildable.
+2. Run all 74 tests and GC stress against the real PyQt5 5.15.11 tree on
+   CPython 3.12.10, 3.13.15 and 3.14.7; record the exact binary hash and
+   interpreter versions. The prior PyQt5 5.15.11 wheel's Python 3.12
+   `test_pickle_and_copy` problem remains a separate known issue.
+3. Run the official PyQt5-sip 12.15.0 baseline and converted 12.17.0 build
+   on the same Linux interpreters with the same test module, and label the
+   12.14/12.15/12.17 API differences rather than treating the baseline as
+   byte-identical source.
+4. Decide D7 (`sipUnicodeData()` lifetime); audit QScintilla, PyQtChart,
+   PyQtWebEngine and any other SIP-built consumers for asynchronous use.
+5. Run SIP's own test suite for coverage beyond PyQt5, then compare
+   performance against the baseline.
+6. Decide how the cp312-abi3 wheel is published and how it relates to the
+   existing CPython-specific PyQt5-sip-WinARM64 wheels.
 
-**Exact next step:** owner's choice of open item 1 (D7 decision) or 2
-(rebuild PyQt5 with the 3.12 headers so that Windows ARM64 3.12 can be
-validated end to end).  The Windows ARM64 workflow
-`sip-abi3-cp312.yml` currently ends red on 3.12 for the documented
-external reason only (run 37445432531).
+**CI infrastructure note:** run 49975979725 (17 December 2026) built the
+12.15.0 ABI3 wheel successfully, but its three Windows ARM64 runtime jobs
+stopped at the Qt 5.15.19 Actions-cache restore because the cache key was
+missing. No runtime tests ran in that attempt. The 12.17.0 workflow still
+uses that Qt-cache dependency, so a green build job alone will not count as
+runtime validation.

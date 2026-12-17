@@ -3,7 +3,7 @@
 /*
  * The implementation of the supprt for setting API versions.
  *
- * Copyright (c) 2024 Phil Thompson <phil@riverbankcomputing.com>
+ * Copyright (c) 2025 Phil Thompson <phil@riverbankcomputing.com>
  */
 
 
@@ -178,9 +178,6 @@ PyObject *sipGetAPI(PyObject *self, PyObject *args)
 
     (void)self;
 
-    if (sip_api_deprecated(NULL, "getapi") < 0)
-        return NULL;
-
     if (!PyArg_ParseTuple(args, "s:getapi", &api))
         return NULL;
 
@@ -204,9 +201,6 @@ PyObject *sipSetAPI(PyObject *self, PyObject *args)
     const apiVersionDef *avd;
 
     (void)self;
-
-    if (sip_api_deprecated(NULL, "setapi") < 0)
-        return NULL;
 
     if (!PyArg_ParseTuple(args, "si:setapi", &api, &version_nr))
         return NULL;

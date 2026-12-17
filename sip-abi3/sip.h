@@ -3,7 +3,7 @@
 /*
  * The SIP module interface.
  *
- * Copyright (c) 2024 Phil Thompson <phil@riverbankcomputing.com>
+ * Copyright (c) 2025 Phil Thompson <phil@riverbankcomputing.com>
  */
 
 
@@ -14,8 +14,8 @@
 #include <Python.h>
 
 /* Sanity check on the Python version. */
-#if PY_VERSION_HEX < 0x03080000
-#error "This version of PyQt5.sip requires Python v3.8 or later"
+#if PY_VERSION_HEX < 0x030C0000
+#error "This version of PyQt5.sip requires Python v3.12 or later"
 #endif
 
 
@@ -35,12 +35,20 @@ extern "C" {
 
 /* The version of the ABI. */
 #define SIP_ABI_MAJOR_VERSION       12
-#define SIP_ABI_MINOR_VERSION       15
+#define SIP_ABI_MINOR_VERSION       17
 #define SIP_MODULE_PATCH_VERSION    0
 
 
 /*
  * The change history of the ABI.
+ *
+ * v12.17
+ *  - Added SIP_ABI_VERSION as a module attribute.
+ *
+ * v12.16
+ *  - Python v3.9 or later is required.
+ *  - Added a new implementation of sipDeprecated() that takes an optional
+ *    supplementary message.
  *
  * v12.15
  *  - Added the 'I' conversion character to the argument and result parsers.
@@ -76,8 +84,8 @@ extern "C" {
 
 
 /* The version of the code generator. */
-#define SIP_VERSION                 0x60806
-#define SIP_VERSION_STR             "6.8.6"
+#define SIP_VERSION                 0x60A00
+#define SIP_VERSION_STR             "6.10.0"
 
 /* These are all dependent on the user-specified name of the sip module. */
 #define _SIP_MODULE_FQ_NAME         "PyQt5.sip"
@@ -1563,6 +1571,12 @@ typedef struct _sipAPIDef {
      * The following are part of the public API.
      */
     PyObject *(*api_py_type_dict_ref)(PyTypeObject *);
+
+    /*
+     * The following are part of the private API.
+     */
+    int (*api_deprecated_12_16)(const char *classname, const char *method, const char *message);
+
 } sipAPIDef;
 
 const sipAPIDef *sip_init_library(PyObject *mod_dict);

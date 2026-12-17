@@ -1,4 +1,4 @@
-name: SIP 6.8.6 cp312-abi3 runtime (Windows ARM64)
+name: SIP 6.10.0 cp312-abi3 runtime (Windows ARM64)
 
 # Builds the converted PyQt5.sip runtime in sip-abi3/ as a single
 # cp312-abi3 wheel using the CPython 3.12 headers (the Stable ABI floor, see
@@ -9,7 +9,7 @@ name: SIP 6.8.6 cp312-abi3 runtime (Windows ARM64)
 
 on:
   push:
-    branches: [claude/gifted-mayer-utcogb]
+    branches: [abi3/sip-12.17.0-cp312]
     paths:
       - "sip-abi3/**"
       - ".github/workflows/sip-abi3-cp312.yml"

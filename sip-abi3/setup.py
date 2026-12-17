@@ -24,7 +24,7 @@ module = Extension('PyQt5.sip', module_src,
 # Do the setup.
 setup(
         name='PyQt5_sip',
-        version='12.15.0',
+        version='12.17.0',
         license='SIP',
         python_requires='>=3.12',
         ext_modules=[module],
