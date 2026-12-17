@@ -3,7 +3,7 @@ name: SIP 6.10.0 cp312-abi3 runtime (Windows ARM64)
 # Builds the converted PyQt5.sip runtime in sip-abi3/ as a single
 # cp312-abi3 wheel using the CPython 3.12 headers (the Stable ABI floor, see
 # ABI3_MIGRATION.md step 8) and runs the runtime test suite against that one
-# wheel on CPython 3.12, 3.13 and 3.14.  The existing v5.15.11 PyQt5 release
+# wheel on CPython 3.12, 3.13 and 3.14.  The existing v5.15.11.post1 PyQt5 release
 # wheel is only downloaded (SHA-256 pinned) for testing; no release is
 # created or modified.
 
@@ -110,10 +110,9 @@ jobs:
 
       - name: Assemble PyQt5 5.15.11.post1 (bundled Qt) with the abi3 sip wheel
         shell: pwsh
-        # The release wheel's metadata directory is named
-        # "pyqt5_winarm64-info.dist-info", which current pip parses as version
-        # "info" and fails on, so the wheels are extracted rather than
-        # installed (as the earlier audit workflows did).
+        # Extract both pinned wheels into an isolated test root. This makes
+        # the exact PyQt5.sip binary under test explicit while keeping the
+        # real PyQt5 bindings and bundled Qt runtime intact.
         run: |
           Invoke-WebRequest -Uri "https://github.com/ViciousSquid/PyQt5-WinARM64/releases/download/v5.15.11.post1/$env:PYQT5_WHEEL" -OutFile $env:PYQT5_WHEEL
           $actual = (Get-FileHash $env:PYQT5_WHEEL -Algorithm SHA256).Hash.ToLowerInvariant()
