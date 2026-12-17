@@ -727,9 +727,45 @@ repeated per run):
 
 | CPython (Windows ARM64) | runtime tests | `--gc-stress` |
 | --- | --- | --- |
-| 3.13 | 74/74 OK | OK |
-| 3.14 | 74/74 OK | OK |
+| 3.13.15 | 74/74 OK | 74/74 OK |
+| 3.14.7 | 74/74 OK | 74/74 OK |
 | 3.12.10 | 73/74 – `test_pickle_and_copy` fails, see finding 3 | 73/74 – same single failure |
+
+**Exact test command and scope (run 37445432531).** These were full
+runtime-suite runs, not import-only or selected-test smoke tests. The test
+jobs ran on native Windows ARM64 with CPython 3.12.10, 3.13.15 and 3.14.7.
+The workflow extracted the real PyQt5 5.15.11 ARM64 wheel and the newly built
+SIP wheel into one test tree, made the Qt 5.15.19 ARM64 runtime and offscreen
+platform plugin available, and asserted that `PyQt5.sip` resolved to the
+tested `sip.pyd`. The runner's default invocation executes the complete
+`test_sip_runtime.py` unittest module (74 tests); it sets
+`QT_QPA_PLATFORM=offscreen`, enables `faulthandler`, and adds no test
+selection or exclusions.
+
+The exact outer commands, executed once each for every interpreter, were:
+
+```powershell
+python sip-abi3\tests\run_runtime_tests.py --python python
+python sip-abi3\tests\run_runtime_tests.py --python python --gc-stress
+```
+
+The runner's effective unittest command is
+`python -X faulthandler -m unittest -v test_sip_runtime`. The GC-stress
+invocation sets `SIP_TEST_GC_STRESS=1` and runs the same complete 74-test
+module. The one tested `sip.pyd` had SHA-256
+`d2e3a944dafe8c7c77e6015f7a140652373a4dfa9410be5ef7d01d2552af062a`
+on all three interpreters (the `same-binary` job passed).
+
+**Baseline qualification.** The Windows ARM64 run above tests the converted
+binary only; it did not run the official PyQt5-sip 12.15.0 binary on Windows.
+The official/pristine 12.15.0 comparison is recorded in Step 8 on Linux
+x86_64 using the same 74-test module: the official wheel is the baseline on
+CPython 3.12.3 and 3.13.16, while the pristine 12.15.0 source build is the
+baseline on 3.14.8 (no official cp314 wheel was available). Therefore the
+three-interpreter official/pristine-versus-converted comparison is Linux
+evidence; the Windows ARM64 result is a separate real-PyQt5 integration
+matrix, not a three-way Windows comparison. The exact Step 8 interpreter
+versions and result matrix remain the authoritative baseline record.
 
 Run 37445432531 (commit `cf20185`) repeated this exactly. Its
 `same-binary` job confirmed that all three interpreters loaded one
